@@ -1,11 +1,12 @@
 /** Materiais guardados no Drive: biblioteca da formação e galeria da turma. */
 
-export type MaterialKind = "cracha" | "certificado" | "fichario" | "apresentacao" | "carta" | "foto" | "outro";
+export type MaterialKind = "cracha" | "certificado" | "fichario" | "apostila" | "apresentacao" | "carta" | "foto" | "outro";
 
 export const MATERIAL_KINDS: { value: MaterialKind; label: string }[] = [
   { value: "cracha", label: "Crachá" },
   { value: "certificado", label: "Certificado" },
   { value: "fichario", label: "Fichário" },
+  { value: "apostila", label: "Apostila" },
   { value: "apresentacao", label: "Apresentação" },
   { value: "carta", label: "Carta" },
   { value: "foto", label: "Fotos" },
@@ -37,6 +38,7 @@ export function materialKindForTask(text: string): MaterialKind | null {
   if (/cracha/.test(t)) return "cracha";
   if (/certificad/.test(t)) return "certificado";
   if (/fichario/.test(t)) return "fichario";
+  if (/apostila|capa do material/.test(t)) return "apostila";
   if (/carta de agradecimento/.test(t)) return "carta";
   if (/apresentac/.test(t)) return "apresentacao";
   return null;

@@ -5,7 +5,7 @@ import { router, protectedProcedure } from "../trpc";
 import { db } from "../db";
 import { classes, materials, products } from "../schema";
 
-const kind = z.enum(["cracha", "certificado", "fichario", "apresentacao", "carta", "foto", "outro"]);
+const kind = z.enum(["cracha", "certificado", "fichario", "apostila", "apresentacao", "carta", "foto", "outro"]);
 const url = z.string().trim().url().max(500);
 
 export const materialsRouter = router({

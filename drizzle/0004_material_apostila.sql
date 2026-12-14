@@ -1,0 +1,1 @@
+ALTER TYPE "public"."material_kind" ADD VALUE 'apostila' BEFORE 'apresentacao';

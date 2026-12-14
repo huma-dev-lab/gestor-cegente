@@ -287,7 +287,7 @@ export const goals = pgTable(
 
 /* ---------- Materiais (biblioteca da formação e galeria da turma) ---------- */
 
-export const materialKindEnum = pgEnum("material_kind", ["cracha", "certificado", "fichario", "apresentacao", "carta", "foto", "outro"]);
+export const materialKindEnum = pgEnum("material_kind", ["cracha", "certificado", "fichario", "apostila", "apresentacao", "carta", "foto", "outro"]);
 
 /** Arquivo no Drive. productId = modelo da formação (biblioteca); classId = material daquela turma (galeria). */
 export const materials = pgTable(
