@@ -14,7 +14,7 @@ export default function ChecklistPage() {
   const next = (q.data ?? []).filter((i) => i.dueDate! >= today);
   return (
     <>
-      <PageHeader title="Checklist dos encontros" subtitle="Tudo que vence nos encontros planejados, de todas as turmas." actions={<Tabs value={days} onChange={setDays} items={[{ value: 7, label: "7 dias" }, { value: 14, label: "14 dias" }, { value: 30, label: "30 dias" }, { value: 90, label: "90 dias" }]} />} />
+      <PageHeader title="Checklist dos encontros" subtitle="Tudo que vence na preparação das turmas e nos encontros planejados." actions={<Tabs value={days} onChange={setDays} items={[{ value: 7, label: "7 dias" }, { value: 14, label: "14 dias" }, { value: 30, label: "30 dias" }, { value: 90, label: "90 dias" }]} />} />
       <div className="grid lg:grid-cols-2 gap-4">
         {[{ label: "Atrasadas", items: late, tone: "text-bad" }, { label: "A vencer", items: next, tone: "text-ink" }].map((g) => (
           <Card key={g.label} className="p-5">
@@ -25,8 +25,8 @@ export default function ChecklistPage() {
                   <input type="checkbox" className="mt-1 accent-blue cursor-pointer" onChange={() => upd.mutate({ id: i.id, done: true })} />
                   <div className="flex-1 min-w-0">
                     <div className="text-sm">{i.text}</div>
-                    <Link to={`/encontros/${i.sessionId}`} className="text-[12px] text-gray-2 hover:text-blue flex items-center gap-1.5 mt-0.5">
-                      <Dot color={i.productColor} />{i.className} · {i.sessionTitle} ({dateBR(i.sessionDate, { day: "2-digit", month: "2-digit" })})
+                    <Link to={i.sessionId ? `/encontros/${i.sessionId}` : `/turmas/${i.classId}`} className="text-[12px] text-gray-2 hover:text-blue flex items-center gap-1.5 mt-0.5">
+                      <Dot color={i.productColor} />{i.className} · {i.sessionId ? `${i.sessionTitle} (${dateBR(i.sessionDate, { day: "2-digit", month: "2-digit" })})` : `preparação da turma · ${i.area ?? ""}`}
                     </Link>
                   </div>
                   <div className="text-right">

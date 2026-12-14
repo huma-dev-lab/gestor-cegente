@@ -6,7 +6,6 @@ import { db } from "../db";
 import {
   attendance,
   checklistItems,
-  checklistTemplateItems,
   classes,
   companies,
   contacts,
@@ -17,7 +16,8 @@ import {
   sessions,
   users,
 } from "../schema";
-import { attendanceRate, certificateEligible, checklistDueDate } from "../../shared/rules";
+import { attendanceRate, certificateEligible } from "../../shared/rules";
+import { applyClassTemplate, applySessionTemplate } from "../checklist";
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const optStr = z.string().trim().max(2000).nullable().optional();
@@ -61,7 +61,7 @@ export const classesRouter = router({
       .where(eq(classes.id, input.id));
     if (!cls) throw new TRPCError({ code: "NOT_FOUND" });
 
-    const [sessionRows, students, att, soldDeals] = await Promise.all([
+    const [sessionRows, students, att, soldDeals, prep] = await Promise.all([
       db
         .select({
           id: sessions.id, title: sessions.title, date: sessions.date, startTime: sessions.startTime, endTime: sessions.endTime,
@@ -94,6 +94,12 @@ export const classesRouter = router({
         .innerJoin(pipelineStages, eq(pipelineStages.id, deals.stageId))
         .leftJoin(companies, eq(companies.id, deals.companyId))
         .where(and(eq(deals.classId, input.id), eq(pipelineStages.kind, "ganho"))),
+      db
+        .select({ id: checklistItems.id, text: checklistItems.text, area: checklistItems.area, dueDate: checklistItems.dueDate, doneAt: checklistItems.doneAt, ownerId: checklistItems.ownerId, ownerName: users.name })
+        .from(checklistItems)
+        .leftJoin(users, eq(users.id, checklistItems.ownerId))
+        .where(eq(checklistItems.classId, input.id))
+        .orderBy(asc(checklistItems.dueDate), asc(checklistItems.sortOrder)),
     ]);
 
     const active = sessionRows.filter((s) => s.status !== "cancelado");
@@ -116,18 +122,37 @@ export const classesRouter = router({
       students: studentsWithRate,
       attendance: att,
       soldDeals,
+      prep,
       seatsSold: soldDeals.reduce((a, d) => a + d.seats, 0),
     };
   }),
 
+  /** Cria a turma e já gera a preparação (checklist da turma) a partir do modelo da formação. */
   create: protectedProcedure.input(classInput).mutation(async ({ input }) => {
     const [row] = await db.insert(classes).values(input).returning();
+    await applyClassTemplate(row);
     return row;
   }),
 
   update: protectedProcedure.input(classInput.partial().extend({ id: z.number() })).mutation(async ({ input }) => {
     const { id, ...data } = input;
+    const [before] = await db.select().from(classes).where(eq(classes.id, id));
     const [row] = await db.update(classes).set(data).where(eq(classes.id, id)).returning();
+    // Datas da turma mudaram: prazos da preparação andam junto (início e fim separadamente).
+    const shift = async (anchor: "inicio" | "fim", from: string | null | undefined, to: string | null | undefined) => {
+      if (!from || !to || from === to) return;
+      const diff = Math.round((new Date(to).getTime() - new Date(from).getTime()) / 86_400_000);
+      await db.execute(sql`update checklist_items set due_date = due_date + ${diff}::int where class_id = ${id} and anchor = ${anchor} and due_date is not null`);
+    };
+    if (before) {
+      await shift("inicio", before.startDate, row.startDate);
+      await shift("fim", before.endDate ?? before.startDate, row.endDate ?? row.startDate);
+      // Turma criada sem data ganha prazos quando a data aparece.
+      if (!before.startDate && row.startDate) {
+        await db.execute(sql`delete from checklist_items where class_id = ${id} and due_date is null and done_at is null`);
+        await applyClassTemplate(row);
+      }
+    }
     return row;
   }),
 
@@ -218,12 +243,8 @@ export const sessionsRouter = router({
     const { applyTemplate, ...data } = input;
     const [row] = await db.insert(sessions).values(data).returning();
     if (applyTemplate) {
-      const tpl = await db.select().from(checklistTemplateItems).orderBy(asc(checklistTemplateItems.sortOrder));
-      if (tpl.length) {
-        await db.insert(checklistItems).values(
-          tpl.map((t, i) => ({ sessionId: row.id, text: t.text, area: t.area, dueDate: checklistDueDate(row.date, t.offsetDays), sortOrder: i })),
-        );
-      }
+      const [cls] = await db.select({ productId: classes.productId }).from(classes).where(eq(classes.id, row.classId));
+      await applySessionTemplate(row, cls.productId);
     }
     return row;
   }),
@@ -246,8 +267,9 @@ export const sessionsRouter = router({
   }),
 
   addItem: protectedProcedure
-    .input(z.object({ sessionId: z.number(), text: z.string().trim().min(1).max(240), area: optStr, dueDate: isoDate.nullable().optional(), ownerId: z.number().nullable().optional() }))
+    .input(z.object({ sessionId: z.number().optional(), classId: z.number().optional(), text: z.string().trim().min(1).max(240), area: optStr, dueDate: isoDate.nullable().optional(), ownerId: z.number().nullable().optional() }))
     .mutation(async ({ input }) => {
+      if (!input.sessionId === !input.classId) throw new TRPCError({ code: "BAD_REQUEST", message: "Informe o encontro ou a turma" });
       const [row] = await db.insert(checklistItems).values({ ...input, sortOrder: 999 }).returning();
       return row;
     }),
@@ -283,26 +305,32 @@ export const sessionsRouter = router({
       return { ok: true };
     }),
 
-  /** Checklist de todos os encontros, para a visão "o que vence esta semana". */
+  /** Checklist de todos os encontros e turmas, para a visão "o que vence". */
   pending: protectedProcedure.input(z.object({ untilDays: z.number().default(14) }).optional()).query(async ({ input }) => {
-    return db
-      .select({
-        id: checklistItems.id, text: checklistItems.text, area: checklistItems.area, dueDate: checklistItems.dueDate, ownerName: users.name,
-        sessionId: sessions.id, sessionTitle: sessions.title, sessionDate: sessions.date, className: classes.name, productColor: products.color,
-      })
-      .from(checklistItems)
-      .innerJoin(sessions, eq(sessions.id, checklistItems.sessionId))
-      .innerJoin(classes, eq(classes.id, sessions.classId))
-      .innerJoin(products, eq(products.id, classes.productId))
-      .leftJoin(users, eq(users.id, checklistItems.ownerId))
-      .where(
-        and(
-          sql`${checklistItems.doneAt} is null`,
-          sql`${checklistItems.dueDate} <= current_date + ${input?.untilDays ?? 14}::int`,
-          inArray(sessions.status, ["planejado", "confirmado"]),
-        ),
-      )
-      .orderBy(asc(checklistItems.dueDate))
-      .limit(200);
+    const until = sql`current_date + ${input?.untilDays ?? 14}::int`;
+    const [fromSessions, fromClasses] = await Promise.all([
+      db
+        .select({
+          id: checklistItems.id, text: checklistItems.text, area: checklistItems.area, dueDate: checklistItems.dueDate, ownerName: users.name,
+          sessionId: sessions.id, sessionTitle: sessions.title, sessionDate: sessions.date, classId: classes.id, className: classes.name, productColor: products.color,
+        })
+        .from(checklistItems)
+        .innerJoin(sessions, eq(sessions.id, checklistItems.sessionId))
+        .innerJoin(classes, eq(classes.id, sessions.classId))
+        .innerJoin(products, eq(products.id, classes.productId))
+        .leftJoin(users, eq(users.id, checklistItems.ownerId))
+        .where(and(sql`${checklistItems.doneAt} is null`, sql`${checklistItems.dueDate} <= ${until}`, inArray(sessions.status, ["planejado", "confirmado"]))),
+      db
+        .select({
+          id: checklistItems.id, text: checklistItems.text, area: checklistItems.area, dueDate: checklistItems.dueDate, ownerName: users.name,
+          sessionId: sql<number | null>`null`, sessionTitle: sql<string | null>`null`, sessionDate: sql<string | null>`null`, classId: classes.id, className: classes.name, productColor: products.color,
+        })
+        .from(checklistItems)
+        .innerJoin(classes, eq(classes.id, checklistItems.classId))
+        .innerJoin(products, eq(products.id, classes.productId))
+        .leftJoin(users, eq(users.id, checklistItems.ownerId))
+        .where(and(sql`${checklistItems.doneAt} is null`, sql`${checklistItems.dueDate} <= ${until}`, inArray(classes.status, ["planejada", "inscricoes", "em_andamento"]))),
+    ]);
+    return [...fromSessions, ...fromClasses].sort((a, b) => (a.dueDate ?? "").localeCompare(b.dueDate ?? "")).slice(0, 300);
   }),
 });

@@ -76,10 +76,18 @@ export const settingsRouter = router({
     return { ok: true };
   }),
 
-  checklistTemplate: protectedProcedure.query(() => db.select().from(checklistTemplateItems).orderBy(asc(checklistTemplateItems.sortOrder))),
+  checklistTemplate: protectedProcedure
+    .input(z.object({ productId: z.number().nullable(), scope: z.enum(["turma", "encontro"]) }))
+    .query(({ input }) =>
+      db
+        .select()
+        .from(checklistTemplateItems)
+        .where(and(input.productId ? eq(checklistTemplateItems.productId, input.productId) : isNull(checklistTemplateItems.productId), eq(checklistTemplateItems.scope, input.scope)))
+        .orderBy(asc(checklistTemplateItems.sortOrder)),
+    ),
 
   saveTemplateItem: adminProcedure
-    .input(z.object({ id: z.number().optional(), text: z.string().trim().min(1).max(240), offsetDays: z.number().int().min(-365).max(365), area: z.string().nullable().optional(), sortOrder: z.number().int().optional() }))
+    .input(z.object({ id: z.number().optional(), productId: z.number().nullable().optional(), scope: z.enum(["turma", "encontro"]).optional(), anchor: z.enum(["inicio", "fim"]).optional(), text: z.string().trim().min(1).max(240), offsetDays: z.number().int().min(-365).max(365), area: z.string().nullable().optional(), sortOrder: z.number().int().optional() }))
     .mutation(async ({ input }) => {
       const { id, ...data } = input;
       if (id) return (await db.update(checklistTemplateItems).set(data).where(eq(checklistTemplateItems.id, id)).returning())[0];

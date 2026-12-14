@@ -3,7 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { trpc } from "../lib/trpc";
 import { STATUS_LABEL } from "../lib/format";
 import { PIPELINE_LABEL, type Pipeline } from "@shared/rules";
-import { Button, Card, Dot, ErrorText, Field, Input, PageHeader, Select, Tabs } from "../components/ui";
+import { Button, Card, Dot, Empty, ErrorText, Field, Input, PageHeader, Select, Tabs } from "../components/ui";
 
 type Aba = "formacoes" | "etapas" | "checklist" | "metas" | "equipe" | "senha";
 
@@ -23,7 +23,7 @@ export default function SettingsPage() {
             { value: "metas", label: "Metas" },
             { value: "formacoes", label: "Formações" },
             { value: "etapas", label: "Etapas do funil" },
-            { value: "checklist", label: "Modelo de checklist" },
+            { value: "checklist", label: "Checklists" },
             { value: "equipe", label: "Equipe" },
             { value: "senha", label: "Minha senha" },
           ]}
@@ -159,32 +159,50 @@ function Stages() {
 }
 
 function Template() {
-  const tpl = trpc.settings.checklistTemplate.useQuery();
+  const lookups = trpc.settings.lookups.useQuery();
+  const [productId, setProductId] = useState<number | null>(null);
+  const [scope, setScope] = useState<"turma" | "encontro">("encontro");
+  const tpl = trpc.settings.checklistTemplate.useQuery({ productId, scope });
   const utils = trpc.useUtils();
   const inv = () => utils.settings.checklistTemplate.invalidate();
   const save = trpc.settings.saveTemplateItem.useMutation({ onSuccess: inv });
   const rm = trpc.settings.removeTemplateItem.useMutation({ onSuccess: inv });
-  const [n, setN] = useState({ text: "", offsetDays: -7, area: "" });
+  const [n, setN] = useState({ text: "", offsetDays: -7, area: "", anchor: "inicio" as "inicio" | "fim" });
+  const cols = scope === "turma" ? "grid-cols-[1fr_170px_90px_110px_32px]" : "grid-cols-[1fr_170px_90px_32px]";
   return (
-    <Card className="p-6 max-w-4xl">
-      <h3 className="text-lg mb-1">Modelo de checklist do encontro</h3>
-      <p className="text-[13px] text-gray-2 mb-4">Toda vez que um encontro é criado, estas tarefas entram com prazo contado a partir da data dele. Negativo = dias antes; positivo = dias depois. Mudanças aqui valem para os próximos encontros.</p>
-      <div className="grid grid-cols-[1fr_150px_120px_32px] gap-2 text-[12px] font-semibold text-gray-2 mb-2"><span>Tarefa</span><span>Área</span><span>Dias</span><span /></div>
+    <Card className="p-6 max-w-5xl">
+      <h3 className="text-lg mb-1">Checklists por formação</h3>
+      <p className="text-[13px] text-gray-2 mb-4">
+        Ao criar uma turma, entram as tarefas de <b>preparação da turma</b>. Ao criar um encontro, entram as tarefas do <b>encontro</b>. Dias negativos = antes; positivos = depois. Formação sem modelo próprio usa o padrão. Mudanças valem para as próximas turmas e encontros.
+      </p>
+      <div className="flex flex-wrap items-center gap-3 mb-5">
+        <Select value={productId ?? 0} onChange={(e) => setProductId(Number(e.target.value) || null)} className="!w-72">
+          <option value={0}>Modelo padrão</option>
+          {lookups.data?.products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </Select>
+        <Tabs value={scope} onChange={setScope} items={[{ value: "turma", label: "Preparação da turma" }, { value: "encontro", label: "Cada encontro" }]} />
+      </div>
+      <div className={`grid ${cols} gap-2 text-[12px] font-semibold text-gray-2 mb-2`}><span>Tarefa</span><span>Etapa</span><span>Dias</span>{scope === "turma" && <span>Contar do</span>}<span /></div>
       <div className="space-y-2">
         {tpl.data?.map((t) => (
-          <div key={t.id} className="grid grid-cols-[1fr_150px_120px_32px] gap-2 items-center">
+          <div key={t.id} className={`grid ${cols} gap-2 items-center`}>
             <Input defaultValue={t.text} onBlur={(e) => e.target.value !== t.text && save.mutate({ ...t, text: e.target.value })} />
             <Input defaultValue={t.area ?? ""} onBlur={(e) => save.mutate({ ...t, area: e.target.value || null })} />
             <Input type="number" defaultValue={t.offsetDays} onBlur={(e) => save.mutate({ ...t, offsetDays: Number(e.target.value) })} />
+            {scope === "turma" && (
+              <Select value={t.anchor} onChange={(e) => save.mutate({ ...t, anchor: e.target.value as "inicio" })}><option value="inicio">início</option><option value="fim">fim</option></Select>
+            )}
             <button className="text-gray-1 hover:text-bad cursor-pointer" onClick={() => rm.mutate({ id: t.id })}>×</button>
           </div>
         ))}
+        {tpl.data?.length === 0 && <Empty>Sem modelo próprio{productId ? ": usa o modelo padrão" : ""}.</Empty>}
       </div>
-      <div className="grid grid-cols-[1fr_150px_120px_auto] gap-2 mt-4 pt-4 border-t border-line">
+      <div className={`grid ${scope === "turma" ? "grid-cols-[1fr_170px_90px_110px_auto]" : "grid-cols-[1fr_170px_90px_auto]"} gap-2 mt-4 pt-4 border-t border-line`}>
         <Input placeholder="Nova tarefa" value={n.text} onChange={(e) => setN({ ...n, text: e.target.value })} />
-        <Input placeholder="Área" value={n.area} onChange={(e) => setN({ ...n, area: e.target.value })} />
+        <Input placeholder="Etapa (ex.: 1 dia antes)" value={n.area} onChange={(e) => setN({ ...n, area: e.target.value })} />
         <Input type="number" value={n.offsetDays} onChange={(e) => setN({ ...n, offsetDays: Number(e.target.value) })} />
-        <Button disabled={!n.text.trim()} onClick={() => save.mutate({ ...n, area: n.area || null, sortOrder: (tpl.data?.length ?? 0) + 1 }, { onSuccess: () => setN({ text: "", offsetDays: -7, area: "" }) })}>Adicionar</Button>
+        {scope === "turma" && <Select value={n.anchor} onChange={(e) => setN({ ...n, anchor: e.target.value as "inicio" })}><option value="inicio">início</option><option value="fim">fim</option></Select>}
+        <Button disabled={!n.text.trim()} onClick={() => save.mutate({ ...n, productId, scope, area: n.area || null, sortOrder: (tpl.data?.length ?? 0) + 1 }, { onSuccess: () => setN({ ...n, text: "" }) })}>Adicionar</Button>
       </div>
       <ErrorText error={save.error} />
     </Card>

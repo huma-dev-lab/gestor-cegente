@@ -4,18 +4,20 @@ import { trpc } from "../lib/trpc";
 import { dateBR, STATUS_LABEL } from "../lib/format";
 import { Button, Card, cx, Dot, Empty, ErrorText, Field, Input, Modal, PageHeader, Pill, Select, Stat, Tabs } from "../components/ui";
 import { ClassFormModal } from "./ClassesPage";
+import { ChecklistBoard } from "../components/ChecklistBoard";
 
 export default function ClassPage() {
   const id = Number(useParams().id);
   const q = trpc.classes.get.useQuery({ id });
-  const [tab, setTab] = useState<"alunos" | "encontros" | "frequencia">("alunos");
+  const [tab, setTab] = useState<"preparacao" | "alunos" | "encontros" | "frequencia">("alunos");
   const [edit, setEdit] = useState(false);
   const [enroll, setEnroll] = useState(false);
   const [newSession, setNewSession] = useState(false);
   const utils = trpc.useUtils();
   const setStatus = trpc.classes.setEnrollmentStatus.useMutation({ onSuccess: () => utils.classes.invalidate() });
   if (!q.data) return <div className="text-gray-1">Carregando…</div>;
-  const { class: c, sessions, students, attendance, seatsSold, soldDeals } = q.data;
+  const { class: c, sessions, students, attendance, seatsSold, soldDeals, prep } = q.data;
+  const prepLate = prep.filter((i) => !i.doneAt && i.dueDate && i.dueDate < new Date().toISOString().slice(0, 10)).length;
   const active = students.filter((s) => s.status !== "desistente");
   const held = sessions.filter((s) => s.status === "realizado");
   const avg = active.length && held.length ? Math.round(active.reduce((a, s) => a + s.rate, 0) / active.length) : 0;
@@ -42,10 +44,19 @@ export default function ClassPage() {
       )}
 
       <div className="flex items-center justify-between mb-4">
-        <Tabs value={tab} onChange={setTab} items={[{ value: "alunos", label: `Alunos (${students.length})` }, { value: "encontros", label: `Encontros (${sessions.length})` }, { value: "frequencia", label: "Frequência" }]} />
+        <Tabs value={tab} onChange={setTab} items={[{ value: "alunos", label: `Alunos (${students.length})` }, { value: "encontros", label: `Encontros (${sessions.length})` }, { value: "frequencia", label: "Frequência" }, { value: "preparacao", label: <>Preparação da turma {prepLate > 0 && <span className="text-bad">· {prepLate} atrasada(s)</span>}</> }]} />
         {tab === "alunos" && <Button onClick={() => setEnroll(true)}>+ Inscrever aluno</Button>}
         {tab === "encontros" && <Button onClick={() => setNewSession(true)}>+ Novo encontro</Button>}
       </div>
+
+      {tab === "preparacao" && (
+        <ChecklistBoard
+          title="Preparação e encerramento da turma"
+          items={prep}
+          target={{ classId: c.id }}
+          hint="Tarefas que acontecem uma vez por turma: pastas, contratos, reposição, certificados. Prazos contados do início ou do fim da turma."
+        />
+      )}
 
       {tab === "alunos" && (
         <Card className="overflow-hidden">

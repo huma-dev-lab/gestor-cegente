@@ -212,23 +212,34 @@ export const sessions = pgTable("sessions", {
   createdAt: createdAt(),
 });
 
-/** Modelo de checklist: tarefas padrão de um encontro, com prazo relativo à data dele. */
+export const checklistScopeEnum = pgEnum("checklist_scope", ["turma", "encontro"]);
+export const checklistAnchorEnum = pgEnum("checklist_anchor", ["inicio", "fim"]);
+
+/**
+ * Modelo de checklist por formação (productId nulo = modelo padrão).
+ * scope "turma": tarefas de preparação/encerramento da turma, com prazo contado do início ou do fim dela.
+ * scope "encontro": tarefas de cada encontro, com prazo contado da data do encontro.
+ */
 export const checklistTemplateItems = pgTable("checklist_template_items", {
   id: serial("id").primaryKey(),
+  productId: integer("product_id").references(() => products.id, { onDelete: "cascade" }),
+  scope: checklistScopeEnum("scope").notNull().default("encontro"),
+  anchor: checklistAnchorEnum("anchor").notNull().default("inicio"),
   text: varchar("text", { length: 240 }).notNull(),
-  /** Dias em relação ao encontro: -30 = 30 dias antes, 2 = 2 dias depois. */
+  /** Dias em relação à âncora: -30 = 30 dias antes, 2 = 2 dias depois. */
   offsetDays: integer("offset_days").notNull().default(0),
   area: varchar("area", { length: 60 }),
   sortOrder: integer("sort_order").notNull().default(0),
 });
 
+/** Tarefa real: de um encontro (sessionId) ou da turma (classId). */
 export const checklistItems = pgTable(
   "checklist_items",
   {
     id: serial("id").primaryKey(),
-    sessionId: integer("session_id")
-      .references(() => sessions.id, { onDelete: "cascade" })
-      .notNull(),
+    sessionId: integer("session_id").references(() => sessions.id, { onDelete: "cascade" }),
+    classId: integer("class_id").references(() => classes.id, { onDelete: "cascade" }),
+    anchor: checklistAnchorEnum("anchor").notNull().default("inicio"),
     text: varchar("text", { length: 240 }).notNull(),
     area: varchar("area", { length: 60 }),
     dueDate: date("due_date"),
@@ -236,7 +247,7 @@ export const checklistItems = pgTable(
     doneAt: timestamp("done_at", { withTimezone: true }),
     sortOrder: integer("sort_order").notNull().default(0),
   },
-  (t) => [index("checklist_session_idx").on(t.sessionId)],
+  (t) => [index("checklist_session_idx").on(t.sessionId), index("checklist_class_idx").on(t.classId)],
 );
 
 export const attendance = pgTable(

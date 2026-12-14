@@ -15,6 +15,13 @@
       "when": 1797262752550,
       "tag": "0001_funis",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797279272457,
+      "tag": "0002_checklists_por_formacao",
+      "breakpoints": true
     }
   ]
 }

@@ -9,10 +9,11 @@ import "./env";
 import { desc, eq, sql } from "drizzle-orm";
 import { db, sql as pg } from "./db";
 import {
-  activities, checklistItems, checklistTemplateItems, classes, companies, contacts, deals, enrollments, goals, pipelineStages, products, sessions, users,
+  activities, checklistTemplateItems, classes, companies, contacts, deals, enrollments, goals, pipelineStages, products, sessions, users,
 } from "./schema";
 import { hashPassword } from "./auth";
-import { checklistDueDate } from "../shared/rules";
+import { CHECKLIST_TEMPLATES, EVENT_PRODUCTS } from "../shared/checklistTemplates";
+import { applyClassTemplate, applySessionTemplate } from "./checklist";
 
 const PRODUCTS = [
   { code: "GP", name: "Gestão na Prática", color: "#1E8C87", defaultPrice: "4900", sortOrder: 1 },
@@ -54,24 +55,10 @@ const STAGES = {
   ],
 } as const;
 
-// Modelo provisório: substituir pela lista feita com a Bettina.
-const TEMPLATE = [
-  { text: "Confirmar local e data com o fornecedor", offsetDays: -45, area: "Local" },
-  { text: "Confirmar palestrante e passagem/hospedagem", offsetDays: -30, area: "Palestrante" },
-  { text: "Pedir orçamento de coffee break", offsetDays: -21, area: "Alimentação" },
-  { text: "Enviar convite / lembrete aos alunos", offsetDays: -14, area: "Alunos" },
-  { text: "Imprimir material e crachás", offsetDays: -5, area: "Material" },
-  { text: "Confirmar número final de participantes", offsetDays: -3, area: "Alunos" },
-  { text: "Lembrete no grupo de WhatsApp", offsetDays: -1, area: "Alunos" },
-  { text: "Lançar presença", offsetDays: 0, area: "Alunos" },
-  { text: "Enviar pesquisa de satisfação", offsetDays: 1, area: "Pós-encontro" },
-  { text: "Enviar fotos e material de apoio", offsetDays: 2, area: "Pós-encontro" },
-];
-
 async function base() {
   const existingP = await db.select({ code: products.code }).from(products);
   const haveP = new Set(existingP.map((p) => p.code));
-  const newP = PRODUCTS.filter((p) => !haveP.has(p.code));
+  const newP = [...PRODUCTS, ...EVENT_PRODUCTS].filter((p) => !haveP.has(p.code));
   if (newP.length) await db.insert(products).values(newP);
 
   for (const pipeline of ["novos", "carteira", "incompany"] as const) {
@@ -80,7 +67,19 @@ async function base() {
   }
 
   const [{ n: tplCount }] = await db.select({ n: sql<number>`count(*)::int` }).from(checklistTemplateItems);
-  if (tplCount === 0) await db.insert(checklistTemplateItems).values(TEMPLATE.map((t, i) => ({ ...t, sortOrder: i })));
+  if (tplCount === 0) {
+    const prods = await db.select().from(products);
+    const rows: (typeof checklistTemplateItems.$inferInsert)[] = [];
+    const add = (productId: number | null, code: string) => {
+      const t = CHECKLIST_TEMPLATES[code];
+      if (!t) return;
+      for (const scope of ["turma", "encontro"] as const)
+        t[scope].forEach((it, i) => rows.push({ productId, scope, anchor: it.anchor ?? "inicio", text: it.text, offsetDays: it.offsetDays, area: it.area, sortOrder: i }));
+    };
+    add(null, "GP"); // modelo padrão para formações sem modelo próprio
+    for (const p of prods) add(p.id, p.code);
+    if (rows.length) await db.insert(checklistTemplateItems).values(rows);
+  }
 
   const email = process.env.ADMIN_EMAIL?.trim().toLowerCase();
   const password = process.env.ADMIN_PASSWORD;
@@ -148,6 +147,11 @@ async function demo() {
 
   const gp = (await db.insert(classes).values({ productId: P("GP").id, name: "GP 2027 · Turma 1", city: "Presidente Prudente", startDate: iso(daysFromNow(20)), endDate: iso(daysFromNow(200)), capacity: 25, status: "inscricoes" }).returning())[0];
   const fl = (await db.insert(classes).values({ productId: P("FL").id, name: "FL 2027 · Turma 1", city: "São José do Rio Preto", startDate: iso(daysFromNow(-40)), endDate: iso(daysFromNow(120)), capacity: 30, status: "em_andamento" }).returning())[0];
+  await applyClassTemplate(gp);
+  await applyClassTemplate(fl);
+  // Na turma que já começou, a preparação vencida está feita.
+  await db.execute(sql`update checklist_items set done_at = now() where (class_id = ${fl.id} and due_date < current_date) or (class_id = ${gp.id} and due_date < current_date - 3)`);
+  await db.execute(sql`update checklist_items set owner_id = ${bettina.id} where class_id in (${fl.id}, ${gp.id})`);
 
   const dealRows: (typeof deals.$inferInsert)[] = [
     { title: "PH Rio Preto · GP 6 vagas", pipeline: "carteira", companyId: C("PH Rio Preto").id, contactId: K("Mariana Lopes").id, productId: P("GP").id, stageId: S("Proposta enviada", "carteira").id, value: "29400", seats: 6, classId: gp.id, ownerId: vini.id, stageChangedAt: daysFromNow(-3) },
@@ -184,7 +188,6 @@ async function demo() {
     .values(["Bruno Alves", "Camila Rocha", "Diego Martins", "Elisa Nogueira", "Gustavo Pires", "Helena Souza"].map((name, i) => ({ name, companyId: i < 2 ? C("Construtora Vértice").id : C("PH Rio Preto").id })))
     .returning();
   await db.insert(enrollments).values(flStudents.map((s) => ({ classId: fl.id, contactId: s.id, companyId: s.companyId, status: "ativo" as const }))).returning();
-  const tpl = await db.select().from(checklistTemplateItems);
   const flSessions = [
     { title: "Encontro 1 · Autoconhecimento", date: iso(daysFromNow(-40)), status: "realizado" as const },
     { title: "Encontro 2 · Comunicação", date: iso(daysFromNow(-12)), status: "realizado" as const },
@@ -193,20 +196,17 @@ async function demo() {
   ];
   for (const fs of flSessions) {
     const [s] = await db.insert(sessions).values({ classId: fl.id, ...fs, startTime: "08:30", endTime: "17:30", venue: "Hotel Saint Paul", speaker: "Convidado (demo)" }).returning();
-    await db.insert(checklistItems).values(
-      tpl.map((t, i) => ({
-        sessionId: s.id, text: t.text, area: t.area, dueDate: checklistDueDate(s.date, t.offsetDays), sortOrder: i,
-        ownerId: bettina.id,
-        doneAt: fs.status === "realizado" || checklistDueDate(s.date, t.offsetDays) < iso(daysFromNow(-3)) ? daysFromNow(-1) : null,
-      })),
-    );
+    await applySessionTemplate(s, fl.productId);
+    await db.execute(sql`update checklist_items set owner_id = ${bettina.id} where session_id = ${s.id}`);
+    await db.execute(sql`update checklist_items set done_at = now() where session_id = ${s.id} and (${fs.status === "realizado"} or due_date < current_date - 3)`);
     if (fs.status === "realizado") {
       await db.execute(sql`insert into attendance (session_id, enrollment_id, present) select ${s.id}, id, (id % 5 <> 0) from enrollments where class_id = ${fl.id}`);
     }
   }
 
   const gpSession = (await db.insert(sessions).values({ classId: gp.id, title: "Aula inaugural", date: iso(daysFromNow(20)), startTime: "19:00", endTime: "22:00", venue: "Auditório Cegente", status: "confirmado" }).returning())[0];
-  await db.insert(checklistItems).values(tpl.map((t, i) => ({ sessionId: gpSession.id, text: t.text, area: t.area, dueDate: checklistDueDate(gpSession.date, t.offsetDays), sortOrder: i, ownerId: bettina.id })));
+  await applySessionTemplate(gpSession, gp.productId);
+  await db.execute(sql`update checklist_items set owner_id = ${bettina.id} where session_id = ${gpSession.id}`);
   console.log("Dados de demonstração inseridos. Logins demo: vinicio@demo.local / bettina@demo.local, senha cegente2027");
 }
 

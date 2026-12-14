@@ -24,7 +24,7 @@ const NAV = [
   ] },
   { group: "Treinamentos", items: [
     { to: "/turmas", label: "Turmas" },
-    { to: "/checklist", label: "Checklist dos encontros" },
+    { to: "/checklist", label: "Checklists" },
   ] },
   { group: "", items: [{ to: "/configuracoes", label: "Configurações" }] },
 ];
