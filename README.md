@@ -47,11 +47,9 @@ Mudou `server/schema.ts`? Rode `pnpm db:generate` e faça commit da migração e
    - `DATABASE_URL` = `${{Postgres.DATABASE_URL}}`
    - `JWT_SECRET` = um texto aleatório longo
 4. Gere um domínio em Settings → Networking.
-5. Primeiro acesso: no shell do serviço, rode
-   `ADMIN_EMAIL=... ADMIN_PASSWORD=... pnpm seed:prod`
-   (acrescente `--demo` se quiser dados fictícios para apresentar).
+5. Primeiro acesso: defina `ADMIN_EMAIL` e `ADMIN_PASSWORD` (e `SEED_DEMO=1` se quiser dados fictícios). O admin é criado no próximo deploy; depois pode apagar essas variáveis.
 
-As migrações rodam sozinhas a cada deploy (`pnpm start`).
+Migrações e cadastros base rodam sozinhos a cada deploy (`pnpm start`). O seed não duplica nada.
 
 ## Provisório, a trocar com o Cegente
 

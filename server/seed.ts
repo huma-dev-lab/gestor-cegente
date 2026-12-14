@@ -1,7 +1,8 @@
 /**
  * Dados iniciais. Uso:
  *   ADMIN_EMAIL=... ADMIN_PASSWORD=... pnpm db:seed          -> cadastros base + admin
- *   ... pnpm db:seed --demo                                  -> + dados fictícios para teste
+ *   ... pnpm db:seed --demo  (ou SEED_DEMO=1)                -> + dados fictícios para teste
+ * No Railway roda a cada deploy: sem ADMIN_* e SEED_DEMO só garante os cadastros base.
  * É idempotente para os cadastros base: só insere o que ainda não existe.
  */
 import "./env";
@@ -185,6 +186,6 @@ async function demo() {
 }
 
 await base();
-if (process.argv.includes("--demo")) await demo();
+if (process.argv.includes("--demo") || process.env.SEED_DEMO === "1") await demo();
 await pg.end();
 console.log("Seed concluído.");
