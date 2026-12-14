@@ -42,6 +42,8 @@ export const products = pgTable("products", {
   defaultPrice: numeric("default_price", { precision: 12, scale: 2 }),
   active: boolean("active").notNull().default(true),
   sortOrder: integer("sort_order").notNull().default(0),
+  /** Pasta da formação no Drive (modelos de crachá, certificado, apresentação...). */
+  driveFolderUrl: varchar("drive_folder_url", { length: 500 }),
 });
 
 export const companies = pgTable("companies", {
@@ -170,6 +172,8 @@ export const classes = pgTable("classes", {
   /** Frequência mínima (%) para certificado. */
   minAttendance: integer("min_attendance").notNull().default(75),
   notes: text("notes"),
+  /** Pasta da turma no Drive (crachás com nomes, fotos, certificados gerados). */
+  driveFolderUrl: varchar("drive_folder_url", { length: 500 }),
   createdAt: createdAt(),
 });
 
@@ -279,4 +283,26 @@ export const goals = pgTable(
     seats: integer("seats").notNull().default(0),
   },
   (t) => [uniqueIndex("goals_product_month_uq").on(t.productId, t.month)],
+);
+
+/* ---------- Materiais (biblioteca da formação e galeria da turma) ---------- */
+
+export const materialKindEnum = pgEnum("material_kind", ["cracha", "certificado", "fichario", "apresentacao", "carta", "foto", "outro"]);
+
+/** Arquivo no Drive. productId = modelo da formação (biblioteca); classId = material daquela turma (galeria). */
+export const materials = pgTable(
+  "materials",
+  {
+    id: serial("id").primaryKey(),
+    productId: integer("product_id").references(() => products.id, { onDelete: "cascade" }),
+    classId: integer("class_id").references(() => classes.id, { onDelete: "cascade" }),
+    kind: materialKindEnum("kind").notNull().default("outro"),
+    title: varchar("title", { length: 200 }).notNull(),
+    url: varchar("url", { length: 500 }).notNull(),
+    year: integer("year"),
+    notes: text("notes"),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: createdAt(),
+  },
+  (t) => [index("materials_product_idx").on(t.productId), index("materials_class_idx").on(t.classId)],
 );

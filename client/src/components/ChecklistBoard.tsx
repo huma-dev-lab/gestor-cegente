@@ -2,12 +2,15 @@ import { useState } from "react";
 import { trpc } from "../lib/trpc";
 import { dateBR, relDue, todayIso } from "../lib/format";
 import { checklistState } from "@shared/rules";
+import { materialKindForTask, MATERIAL_LABEL } from "@shared/materials";
 import { Button, Card, cx, Empty, Input, Progress, Select } from "./ui";
 
 type Item = { id: number; text: string; area: string | null; dueDate: string | null; doneAt: Date | string | null; ownerId: number | null };
 
-/** Lista de tarefas agrupada por etapa (área), usada no encontro e na preparação da turma. */
-export function ChecklistBoard({ title, items, target, hint }: { title: string; items: Item[]; target: { sessionId: number } | { classId: number }; hint?: string }) {
+type Lib = { kind: string; url: string; title: string }[];
+
+/** Lista de tarefas agrupada por etapa (área). `library` = modelos da formação, para o atalho "ver modelo". */
+export function ChecklistBoard({ title, items, target, hint, library = [] }: { title: string; items: Item[]; target: { sessionId: number } | { classId: number }; hint?: string; library?: Lib }) {
   const lookups = trpc.settings.lookups.useQuery();
   const utils = trpc.useUtils();
   const refresh = () => { utils.sessions.invalidate(); utils.classes.invalidate(); };
@@ -48,6 +51,11 @@ export function ChecklistBoard({ title, items, target, hint }: { title: string; 
                     <div key={i.id} className={cx("group flex items-center gap-3 rounded-xl px-3 py-2.5", st === "feito" ? "bg-paper/60" : st === "atrasado" ? "bg-bad/8" : "bg-paper")}>
                       <input type="checkbox" className="accent-blue cursor-pointer w-4 h-4 shrink-0" checked={!!i.doneAt} onChange={(e) => updItem.mutate({ id: i.id, done: e.target.checked })} />
                       <span className={cx("flex-1 text-sm", st === "feito" && "line-through text-gray-1")}>{i.text}</span>
+                      {(() => {
+                        const k = materialKindForTask(i.text);
+                        const m = k && library.find((x) => x.kind === k);
+                        return m ? <a href={m.url} target="_blank" rel="noreferrer" title={m.title} className="shrink-0 rounded-full border border-blue/30 text-blue px-2.5 h-6 inline-flex items-center text-[11px] font-semibold hover:bg-blue hover:text-white">modelo de {MATERIAL_LABEL[k].toLowerCase()} ↗</a> : null;
+                      })()}
                       <Select value={i.ownerId ?? 0} onChange={(e) => updItem.mutate({ id: i.id, ownerId: Number(e.target.value) || null })} className="!h-7 !w-32 !text-[12px] !px-2 !rounded-lg">
                         <option value={0}>Sem dono</option>
                         {lookups.data?.users.filter((u) => u.active).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}

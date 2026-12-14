@@ -13,6 +13,7 @@ import ClassPage from "./pages/ClassPage";
 import SessionPage from "./pages/SessionPage";
 import ChecklistPage from "./pages/ChecklistPage";
 import SettingsPage from "./pages/SettingsPage";
+import LibraryPage from "./pages/LibraryPage";
 
 const NAV = [
   { group: "Comercial", items: [
@@ -25,6 +26,7 @@ const NAV = [
   { group: "Treinamentos", items: [
     { to: "/turmas", label: "Turmas" },
     { to: "/checklist", label: "Checklists" },
+    { to: "/biblioteca", label: "Biblioteca" },
   ] },
   { group: "", items: [{ to: "/configuracoes", label: "Configurações" }] },
 ];
@@ -78,6 +80,7 @@ export default function App() {
             <Route path="/turmas/:id" element={<ClassPage />} />
             <Route path="/encontros/:id" element={<SessionPage />} />
             <Route path="/checklist" element={<ChecklistPage />} />
+            <Route path="/biblioteca" element={<LibraryPage />} />
             <Route path="/configuracoes" element={<SettingsPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

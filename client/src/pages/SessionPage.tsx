@@ -10,6 +10,7 @@ export default function SessionPage() {
   const id = Number(useParams().id);
   const nav = useNavigate();
   const q = trpc.sessions.get.useQuery({ id });
+  const mats = trpc.materials.forClass.useQuery({ classId: q.data?.session.classId ?? 0 }, { enabled: !!q.data });
   const utils = trpc.useUtils();
   const refresh = () => { utils.sessions.invalidate(); utils.classes.invalidate(); };
   const saveAtt = trpc.sessions.setAttendance.useMutation({ onSuccess: refresh });
@@ -39,7 +40,7 @@ export default function SessionPage() {
       />
 
       <div className="grid lg:grid-cols-[1fr_380px] gap-4">
-        <ChecklistBoard title="Checklist do encontro" items={checklist} target={{ sessionId: s.id }} />
+        <ChecklistBoard title="Checklist do encontro" items={checklist} target={{ sessionId: s.id }} library={mats.data?.library ?? []} />
 
         <Card className="p-6 self-start">
           <div className="flex items-center justify-between mb-4">

@@ -5,11 +5,14 @@ import { dateBR, STATUS_LABEL } from "../lib/format";
 import { Button, Card, cx, Dot, Empty, ErrorText, Field, Input, Modal, PageHeader, Pill, Select, Stat, Tabs } from "../components/ui";
 import { ClassFormModal } from "./ClassesPage";
 import { ChecklistBoard } from "../components/ChecklistBoard";
+import { FolderBar, MaterialGrid, MaterialModal, thumbHint, type Material } from "../components/Materials";
 
 export default function ClassPage() {
   const id = Number(useParams().id);
   const q = trpc.classes.get.useQuery({ id });
-  const [tab, setTab] = useState<"preparacao" | "alunos" | "encontros" | "frequencia">("alunos");
+  const [tab, setTab] = useState<"preparacao" | "alunos" | "encontros" | "frequencia" | "materiais">("alunos");
+  const mats = trpc.materials.forClass.useQuery({ classId: id });
+  const [matModal, setMatModal] = useState<{ open: boolean; editing: Material | null }>({ open: false, editing: null });
   const [edit, setEdit] = useState(false);
   const [enroll, setEnroll] = useState(false);
   const [newSession, setNewSession] = useState(false);
@@ -44,7 +47,8 @@ export default function ClassPage() {
       )}
 
       <div className="flex items-center justify-between mb-4">
-        <Tabs value={tab} onChange={setTab} items={[{ value: "alunos", label: `Alunos (${students.length})` }, { value: "encontros", label: `Encontros (${sessions.length})` }, { value: "frequencia", label: "Frequência" }, { value: "preparacao", label: <>Preparação da turma {prepLate > 0 && <span className="text-bad">· {prepLate} atrasada(s)</span>}</> }]} />
+        <Tabs value={tab} onChange={setTab} items={[{ value: "alunos", label: `Alunos (${students.length})` }, { value: "encontros", label: `Encontros (${sessions.length})` }, { value: "frequencia", label: "Frequência" }, { value: "preparacao", label: <>Preparação da turma {prepLate > 0 && <span className="text-bad">· {prepLate} atrasada(s)</span>}</> }, { value: "materiais", label: "Materiais" }]} />
+        {tab === "materiais" && <Button onClick={() => setMatModal({ open: true, editing: null })}>+ Adicionar à galeria</Button>}
         {tab === "alunos" && <Button onClick={() => setEnroll(true)}>+ Inscrever aluno</Button>}
         {tab === "encontros" && <Button onClick={() => setNewSession(true)}>+ Novo encontro</Button>}
       </div>
@@ -55,8 +59,32 @@ export default function ClassPage() {
           items={prep}
           target={{ classId: c.id }}
           hint="Tarefas que acontecem uma vez por turma: pastas, contratos, reposição, certificados. Prazos contados do início ou do fim da turma."
+          library={mats.data?.library ?? []}
         />
       )}
+
+      {tab === "materiais" && mats.data && (
+        <div className="space-y-4">
+          <FolderBar label="Pasta desta turma no Drive" url={mats.data.classFolder} target={{ classId: c.id }} />
+          <Card className="p-6">
+            <h3 className="text-lg mb-1">Galeria da turma</h3>
+            <p className="text-[13px] text-gray-2 mb-5">O que é só desta turma: crachás com os nomes, fotos dos encontros, certificados emitidos, lista de presença.</p>
+            <MaterialGrid items={mats.data.gallery as Material[]} onEdit={(m) => setMatModal({ open: true, editing: m })} empty="Nada na galeria ainda. Use “Adicionar à galeria” e cole o link do Drive." />
+          </Card>
+          <Card className="p-6">
+            <div className="flex items-baseline justify-between mb-5">
+              <div>
+                <h3 className="text-lg mb-1">Modelos do {mats.data.product?.name}</h3>
+                <p className="text-[13px] text-gray-2">Vêm da Biblioteca da formação. Use como base para os materiais da turma.</p>
+              </div>
+              <Link to={`/biblioteca?formacao=${c.productId}`} className="text-[13px] text-blue hover:underline">Abrir biblioteca →</Link>
+            </div>
+            <MaterialGrid items={mats.data.library as Material[]} empty="Esta formação ainda não tem modelos na Biblioteca." />
+            <p className="text-[12px] text-gray-2 mt-6">{thumbHint}</p>
+          </Card>
+        </div>
+      )}
+      <MaterialModal open={matModal.open} editing={matModal.editing} target={{ classId: c.id }} onClose={() => setMatModal({ open: false, editing: null })} />
 
       {tab === "alunos" && (
         <Card className="overflow-hidden">

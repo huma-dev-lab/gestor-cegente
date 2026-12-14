@@ -9,7 +9,7 @@ import "./env";
 import { desc, eq, sql } from "drizzle-orm";
 import { db, sql as pg } from "./db";
 import {
-  activities, checklistTemplateItems, classes, companies, contacts, deals, enrollments, goals, pipelineStages, products, sessions, users,
+  activities, checklistTemplateItems, materials, classes, companies, contacts, deals, enrollments, goals, pipelineStages, products, sessions, users,
 } from "./schema";
 import { hashPassword } from "./auth";
 import { CHECKLIST_TEMPLATES, EVENT_PRODUCTS } from "../shared/checklistTemplates";
@@ -79,6 +79,24 @@ async function base() {
     add(null, "GP"); // modelo padrão para formações sem modelo próprio
     for (const p of prods) add(p.id, p.code);
     if (rows.length) await db.insert(checklistTemplateItems).values(rows);
+  }
+
+  // Biblioteca do Gestão na Prática (Drive 2027 > Formações > Gestão na Prática).
+  const [gpP] = await db.select().from(products).where(eq(products.code, "GP"));
+  if (gpP) {
+    const [{ n: matCount }] = await db.select({ n: sql<number>`count(*)::int` }).from(materials).where(eq(materials.productId, gpP.id));
+    if (matCount === 0) {
+      if (!gpP.driveFolderUrl) await db.update(products).set({ driveFolderUrl: "https://drive.google.com/drive/folders/1nNnUenBWq8X-foKHorLZoHiuc8LwOMfq" }).where(eq(products.id, gpP.id));
+      const f = (id: string) => `https://drive.google.com/file/d/${id}/view`;
+      await db.insert(materials).values([
+        { productId: gpP.id, kind: "cracha", title: "Crachá 2027 (modelo 11,9 x 14 cm)", url: f("1FvfthZTT_thVTla5NddbmSQogTnw7wHJ"), year: 2027, sortOrder: 1 },
+        { productId: gpP.id, kind: "certificado", title: "Certificado 2027 (A4)", url: f("1-5bG20-mXJ0HIQOiGQbsJi-cdboi-Bn6"), year: 2027, sortOrder: 2 },
+        { productId: gpP.id, kind: "fichario", title: "Fichário 2027 completo (52,5 x 29,5 cm)", url: f("1M5IBTLHg8vOTeyEM2SKa0xA7D2bySndR"), year: 2027, sortOrder: 3 },
+        { productId: gpP.id, kind: "fichario", title: "Folha de apresentação Cegente 2027 (A4)", url: f("1l4qnJbZjUSuT4Eu9wlLTr6Y3UW7X3AV6"), year: 2027, sortOrder: 4 },
+        { productId: gpP.id, kind: "carta", title: "Carta de agradecimento 2027 (A4)", url: f("1GoGGbxlsqdILl_GaeUGg6nyvY02ffnix"), year: 2027, sortOrder: 5 },
+        { productId: gpP.id, kind: "apresentacao", title: "Pasta Apresentação (desktop e mobile)", url: "https://drive.google.com/drive/folders/15Y62bjkkMC9zobLJeyDlJimcSaiGZvNo", year: 2027, sortOrder: 6 },
+      ]);
+    }
   }
 
   const email = process.env.ADMIN_EMAIL?.trim().toLowerCase();
