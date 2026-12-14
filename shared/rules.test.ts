@@ -57,3 +57,14 @@ describe("resultados", () => {
     expect(crossSellSuggestions([1], [{ id: 2, sortOrder: 2, active: true }, { id: 1, sortOrder: 1, active: true }, { id: 3, sortOrder: 0, active: false }])).toEqual([2]);
   });
 });
+
+import { recompraDueDate } from "./rules";
+describe("recompra", () => {
+  it("usa fim da turma menos 30 dias", () => {
+    expect(recompraDueDate(new Date("2027-01-10T12:00:00Z"), "2027-06-30").toISOString().slice(0, 10)).toBe("2027-05-31");
+  });
+  it("sem turma ou turma acabando: +60 dias", () => {
+    expect(recompraDueDate(new Date("2027-01-10T12:00:00Z"), null).toISOString().slice(0, 10)).toBe("2027-03-11");
+    expect(recompraDueDate(new Date("2027-01-10T12:00:00Z"), "2027-01-20").toISOString().slice(0, 10)).toBe("2027-03-11");
+  });
+});

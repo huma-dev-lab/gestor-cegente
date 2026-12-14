@@ -6,7 +6,7 @@
  * É idempotente para os cadastros base: só insere o que ainda não existe.
  */
 import "./env";
-import { eq, sql } from "drizzle-orm";
+import { desc, eq, sql } from "drizzle-orm";
 import { db, sql as pg } from "./db";
 import {
   activities, checklistItems, checklistTemplateItems, classes, companies, contacts, deals, enrollments, goals, pipelineStages, products, sessions, users,
@@ -24,16 +24,35 @@ const PRODUCTS = [
   { code: "INC", name: "In Company", color: "#3B5BFF", defaultPrice: null, sortOrder: 7 },
 ];
 
-// Etapas provisórias: trocar pelas do Vinicio quando ele mandar.
-const STAGES = [
-  { name: "Lead", kind: "aberto", probability: 10 },
-  { name: "Primeiro contato", kind: "aberto", probability: 20 },
-  { name: "Reunião / diagnóstico", kind: "aberto", probability: 40 },
-  { name: "Proposta enviada", kind: "aberto", probability: 60 },
-  { name: "Negociação", kind: "aberto", probability: 80 },
-  { name: "Ganho", kind: "ganho", probability: 100 },
-  { name: "Perdido", kind: "perdido", probability: 0 },
-] as const;
+// Etapas iniciais de cada funil (ajustáveis em Configurações).
+const STAGES = {
+  novos: [
+    { name: "Lead", kind: "aberto", probability: 10 },
+    { name: "Qualificado", kind: "aberto", probability: 20 },
+    { name: "Diagnóstico feito", kind: "aberto", probability: 40 },
+    { name: "Proposta enviada", kind: "aberto", probability: 60 },
+    { name: "Negociação", kind: "aberto", probability: 80 },
+    { name: "Ganho", kind: "ganho", probability: 100 },
+    { name: "Perdido", kind: "perdido", probability: 0 },
+  ],
+  carteira: [
+    { name: "A contatar", kind: "aberto", probability: 20 },
+    { name: "Conversa", kind: "aberto", probability: 40 },
+    { name: "Proposta enviada", kind: "aberto", probability: 60 },
+    { name: "Negociação", kind: "aberto", probability: 80 },
+    { name: "Recomprou", kind: "ganho", probability: 100 },
+    { name: "Não recomprou", kind: "perdido", probability: 0 },
+  ],
+  incompany: [
+    { name: "Demanda", kind: "aberto", probability: 10 },
+    { name: "Diagnóstico com RH", kind: "aberto", probability: 30 },
+    { name: "Desenho do programa", kind: "aberto", probability: 50 },
+    { name: "Proposta enviada", kind: "aberto", probability: 60 },
+    { name: "Negociação", kind: "aberto", probability: 80 },
+    { name: "Fechado", kind: "ganho", probability: 100 },
+    { name: "Perdido", kind: "perdido", probability: 0 },
+  ],
+} as const;
 
 // Modelo provisório: substituir pela lista feita com a Bettina.
 const TEMPLATE = [
@@ -55,8 +74,10 @@ async function base() {
   const newP = PRODUCTS.filter((p) => !haveP.has(p.code));
   if (newP.length) await db.insert(products).values(newP);
 
-  const [{ n: stageCount }] = await db.select({ n: sql<number>`count(*)::int` }).from(pipelineStages);
-  if (stageCount === 0) await db.insert(pipelineStages).values(STAGES.map((s, i) => ({ ...s, sortOrder: i })));
+  for (const pipeline of ["novos", "carteira", "incompany"] as const) {
+    const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(pipelineStages).where(eq(pipelineStages.pipeline, pipeline));
+    if (n === 0) await db.insert(pipelineStages).values(STAGES[pipeline].map((s, i) => ({ ...s, pipeline, sortOrder: i })));
+  }
 
   const [{ n: tplCount }] = await db.select({ n: sql<number>`count(*)::int` }).from(checklistTemplateItems);
   if (tplCount === 0) await db.insert(checklistTemplateItems).values(TEMPLATE.map((t, i) => ({ ...t, sortOrder: i })));
@@ -90,12 +111,14 @@ async function demo() {
     ])
     .onConflictDoNothing()
     .returning();
-  const [vini, bettina] = team.length === 2 ? team : await db.select().from(users).limit(2);
+  const demoUsers = team.length === 2 ? team : await db.select().from(users).where(sql`${users.email} in ('vinicio@demo.local', 'bettina@demo.local')`).orderBy(desc(users.email));
+  const vini = demoUsers.find((u) => u.email.startsWith("vinicio"))!;
+  const bettina = demoUsers.find((u) => u.email.startsWith("bettina"))!;
 
   const prods = await db.select().from(products);
   const P = (code: string) => prods.find((p) => p.code === code)!;
   const stages = await db.select().from(pipelineStages);
-  const S = (name: string) => stages.find((s) => s.name === name)!;
+  const S = (name: string, p: "novos" | "carteira" | "incompany" = "novos") => stages.find((s) => s.name === name && s.pipeline === p)!;
 
   const comp = await db
     .insert(companies)
@@ -127,20 +150,22 @@ async function demo() {
   const fl = (await db.insert(classes).values({ productId: P("FL").id, name: "FL 2027 · Turma 1", city: "São José do Rio Preto", startDate: iso(daysFromNow(-40)), endDate: iso(daysFromNow(120)), capacity: 30, status: "em_andamento" }).returning())[0];
 
   const dealRows: (typeof deals.$inferInsert)[] = [
-    { title: "PH Rio Preto · GP 6 vagas", companyId: C("PH Rio Preto").id, contactId: K("Mariana Lopes").id, productId: P("GP").id, stageId: S("Proposta enviada").id, value: "29400", seats: 6, classId: gp.id, ownerId: vini.id, stageChangedAt: daysFromNow(-3) },
-    { title: "Andorinha · In Company liderança", companyId: C("Grupo Andorinha").id, contactId: K("Ricardo Tanaka").id, productId: P("INC").id, stageId: S("Negociação").id, value: "68000", seats: 40, ownerId: vini.id, stageChangedAt: daysFromNow(-20) },
-    { title: "Alta Paulista · FLE 3 vagas", companyId: C("Usina Alta Paulista").id, contactId: K("Paula Mendes").id, productId: P("FLE").id, stageId: S("Reunião / diagnóstico").id, value: "29400", seats: 3, ownerId: vini.id, stageChangedAt: daysFromNow(-5) },
+    { title: "PH Rio Preto · GP 6 vagas", pipeline: "carteira", companyId: C("PH Rio Preto").id, contactId: K("Mariana Lopes").id, productId: P("GP").id, stageId: S("Proposta enviada", "carteira").id, value: "29400", seats: 6, classId: gp.id, ownerId: vini.id, stageChangedAt: daysFromNow(-3) },
+    { title: "Andorinha · In Company liderança", pipeline: "incompany", companyId: C("Grupo Andorinha").id, contactId: K("Ricardo Tanaka").id, productId: P("INC").id, stageId: S("Negociação", "incompany").id, value: "68000", seats: 40, ownerId: vini.id, stageChangedAt: daysFromNow(-20) },
+    { title: "Alta Paulista · FLE 3 vagas", companyId: C("Usina Alta Paulista").id, contactId: K("Paula Mendes").id, productId: P("FLE").id, stageId: S("Diagnóstico feito").id, value: "29400", seats: 3, ownerId: vini.id, stageChangedAt: daysFromNow(-5) },
     { title: "Vértice · FL 2 vagas", companyId: C("Construtora Vértice").id, contactId: K("Fernando Dias").id, productId: P("FL").id, stageId: S("Ganho").id, value: "13800", seats: 2, classId: fl.id, ownerId: vini.id, closedAt: daysFromNow(-6), stageChangedAt: daysFromNow(-6) },
-    { title: "Bom Preço · VN 8 vagas", companyId: C("Rede Bom Preço").id, contactId: K("Aline Costa").id, productId: P("VN").id, stageId: S("Primeiro contato").id, value: "33600", seats: 8, ownerId: vini.id, stageChangedAt: daysFromNow(-1) },
+    { title: "Bom Preço · VN 8 vagas", companyId: C("Rede Bom Preço").id, contactId: K("Aline Costa").id, productId: P("VN").id, stageId: S("Qualificado").id, value: "33600", seats: 8, ownerId: vini.id, stageChangedAt: daysFromNow(-1) },
     { title: "Clínica Sorrir · GP 1 vaga", companyId: C("Clínica Sorrir").id, contactId: K("Dra. Júlia Prado").id, productId: P("GP").id, stageId: S("Lead").id, value: "4900", seats: 1, ownerId: vini.id, stageChangedAt: daysFromNow(-30) },
-    { title: "PH Rio Preto · FL 4 vagas", companyId: C("PH Rio Preto").id, contactId: K("Mariana Lopes").id, productId: P("FL").id, stageId: S("Ganho").id, value: "27600", seats: 4, classId: fl.id, ownerId: vini.id, closedAt: daysFromNow(-2), stageChangedAt: daysFromNow(-2), type: "cross" },
+    { title: "PH Rio Preto · FL 4 vagas", pipeline: "carteira", companyId: C("PH Rio Preto").id, contactId: K("Mariana Lopes").id, productId: P("FL").id, stageId: S("Recomprou", "carteira").id, value: "27600", seats: 4, classId: fl.id, ownerId: vini.id, closedAt: daysFromNow(-2), stageChangedAt: daysFromNow(-2), type: "cross" },
     { title: "Andorinha · Fórum RH", companyId: C("Grupo Andorinha").id, productId: P("FRH").id, stageId: S("Perdido").id, value: "2670", seats: 3, ownerId: vini.id, closedAt: daysFromNow(-10), lostReason: "Data coincidiu com auditoria", stageChangedAt: daysFromNow(-10) },
   ];
+  dealRows.push({ title: "Construtora Vértice · recompra", pipeline: "carteira", type: "renovacao", companyId: C("Construtora Vértice").id, contactId: K("Fernando Dias").id, stageId: S("A contatar", "carteira").id, value: "0", seats: 0, ownerId: vini.id, stageChangedAt: daysFromNow(-6) });
   const dl = await db.insert(deals).values(dealRows).returning();
   await db.insert(activities).values([
     { type: "tarefa", text: "Ligar para Mariana sobre a proposta", dueAt: daysFromNow(1), dealId: dl[0].id, companyId: dl[0].companyId, ownerId: vini.id },
     { type: "tarefa", text: "Enviar contraproposta com 10% para 40 pessoas", dueAt: daysFromNow(-2), dealId: dl[1].id, companyId: dl[1].companyId, ownerId: vini.id },
     { type: "reuniao", text: "Diagnóstico com a Paula na usina", dueAt: daysFromNow(4), dealId: dl[2].id, companyId: dl[2].companyId, ownerId: vini.id },
+    { type: "tarefa", text: "Conversar sobre a próxima formação (recompra)", dueAt: daysFromNow(54), dealId: dl[dl.length - 1].id, companyId: dl[dl.length - 1].companyId, ownerId: vini.id },
     { type: "nota", text: "Ricardo pediu para incluir módulo de feedback", dealId: dl[1].id, companyId: dl[1].companyId, ownerId: vini.id, doneAt: daysFromNow(-4) },
   ]);
 
@@ -185,7 +210,14 @@ async function demo() {
   console.log("Dados de demonstração inseridos. Logins demo: vinicio@demo.local / bettina@demo.local, senha cegente2027");
 }
 
+// RESET_DEMO=1 apaga TODOS os dados de negócio (mantém usuários) e recria a demonstração.
+// Só para a fase de testes: nunca deixar ligado com dados reais.
+if (process.env.RESET_DEMO === "1") {
+  await db.execute(sql`truncate attendance, checklist_items, sessions, enrollments, classes, activities, deals, goals, contacts, companies, pipeline_stages, checklist_template_items restart identity cascade`);
+  console.log("Dados de negócio apagados (RESET_DEMO).");
+}
+
 await base();
-if (process.argv.includes("--demo") || process.env.SEED_DEMO === "1") await demo();
+if (process.argv.includes("--demo") || process.env.SEED_DEMO === "1" || process.env.RESET_DEMO === "1") await demo();
 await pg.end();
 console.log("Seed concluído.");

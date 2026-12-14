@@ -79,9 +79,13 @@ export const contacts = pgTable(
 
 export const stageKindEnum = pgEnum("stage_kind", ["aberto", "ganho", "perdido"]);
 
-/** Etapas do funil. São as mesmas para todos os produtos; o filtro por produto vem do negócio. */
+/** Funis: novos clientes (prospecção), carteira (recompra) e In Company (projeto sob medida). */
+export const pipelineEnum = pgEnum("pipeline", ["novos", "carteira", "incompany"]);
+
+/** Etapas de cada funil. Valem para todos os produtos; o filtro por produto vem do negócio. */
 export const pipelineStages = pgTable("pipeline_stages", {
   id: serial("id").primaryKey(),
+  pipeline: pipelineEnum("pipeline").notNull().default("novos"),
   name: varchar("name", { length: 80 }).notNull(),
   kind: stageKindEnum("kind").notNull().default("aberto"),
   probability: integer("probability").notNull().default(0),
@@ -95,6 +99,7 @@ export const deals = pgTable(
   {
     id: serial("id").primaryKey(),
     title: varchar("title", { length: 200 }).notNull(),
+    pipeline: pipelineEnum("pipeline").notNull().default("novos"),
     companyId: integer("company_id").references(() => companies.id, { onDelete: "set null" }),
     contactId: integer("contact_id").references(() => contacts.id, { onDelete: "set null" }),
     productId: integer("product_id").references(() => products.id),

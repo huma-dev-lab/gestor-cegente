@@ -52,16 +52,19 @@ export const settingsRouter = router({
     }),
 
   saveStage: adminProcedure
-    .input(z.object({ id: z.number().optional(), name: z.string().trim().min(1).max(80), kind: z.enum(["aberto", "ganho", "perdido"]), probability: z.number().int().min(0).max(100), sortOrder: z.number().int().min(-1) }))
+    .input(z.object({ id: z.number().optional(), pipeline: z.enum(["novos", "carteira", "incompany"]), name: z.string().trim().min(1).max(80), kind: z.enum(["aberto", "ganho", "perdido"]), probability: z.number().int().min(0).max(100), sortOrder: z.number().int().min(-1) }))
     .mutation(async ({ input }) => {
       const { id, ...data } = input;
       if (id) return (await db.update(pipelineStages).set(data).where(eq(pipelineStages.id, id)).returning())[0];
       if (data.sortOrder < 0) {
         // Nova etapa entra depois da última etapa em aberto, antes de Ganho/Perdido.
-        const all = await db.select().from(pipelineStages).orderBy(asc(pipelineStages.sortOrder));
+        const all = await db.select().from(pipelineStages).where(eq(pipelineStages.pipeline, data.pipeline)).orderBy(asc(pipelineStages.sortOrder));
         const lastOpen = all.filter((s) => s.kind === "aberto").at(-1)?.sortOrder ?? -1;
         data.sortOrder = lastOpen + 1;
-        await db.update(pipelineStages).set({ sortOrder: sql`${pipelineStages.sortOrder} + 1` }).where(gte(pipelineStages.sortOrder, data.sortOrder));
+        await db
+          .update(pipelineStages)
+          .set({ sortOrder: sql`${pipelineStages.sortOrder} + 1` })
+          .where(and(eq(pipelineStages.pipeline, data.pipeline), gte(pipelineStages.sortOrder, data.sortOrder)));
       }
       return (await db.insert(pipelineStages).values(data).returning())[0];
     }),
@@ -120,7 +123,7 @@ function monthStart(d = new Date()) {
 }
 
 export const dashboardRouter = router({
-  summary: protectedProcedure.input(z.object({ productId: z.number().nullable().optional() }).optional()).query(async ({ input }) => {
+  summary: protectedProcedure.input(z.object({ productId: z.number().nullable().optional(), pipeline: z.enum(["novos", "carteira", "incompany"]).nullable().optional() }).optional()).query(async ({ input }) => {
     const now = new Date();
     const start = monthStart(now);
     const next = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 1));
@@ -128,14 +131,19 @@ export const dashboardRouter = router({
 
     const allDeals = await db
       .select({
-        id: deals.id, title: deals.title, value: deals.value, seats: deals.seats, productId: deals.productId, closedAt: deals.closedAt, stageId: deals.stageId,
+        id: deals.id, title: deals.title, value: deals.value, seats: deals.seats, productId: deals.productId, closedAt: deals.closedAt, stageId: deals.stageId, pipeline: deals.pipeline,
         stageChangedAt: deals.stageChangedAt, stageName: pipelineStages.name, stageKind: pipelineStages.kind, probability: pipelineStages.probability,
         hasNextAction: sql<boolean>`exists(select 1 from activities a where a.deal_id = ${deals.id} and a.done_at is null and a.due_at is not null)`,
         overdueAction: sql<boolean>`exists(select 1 from activities a where a.deal_id = ${deals.id} and a.done_at is null and a.due_at < now())`,
       })
       .from(deals)
       .innerJoin(pipelineStages, eq(pipelineStages.id, deals.stageId))
-      .where(input?.productId ? eq(deals.productId, input.productId) : undefined);
+      .where(
+        and(
+          input?.productId ? eq(deals.productId, input.productId) : undefined,
+          input?.pipeline ? eq(deals.pipeline, input.pipeline) : undefined,
+        ),
+      );
 
     const asLike = allDeals.map((d) => ({ value: Number(d.value), stageKind: d.stageKind, probability: d.probability }));
     const funnel = funnelSummary(asLike);
@@ -146,7 +154,7 @@ export const dashboardRouter = router({
     const [prods, monthGoals, stages] = await Promise.all([
       db.select().from(products).where(eq(products.active, true)).orderBy(asc(products.sortOrder)),
       db.select().from(goals).where(eq(goals.month, monthIso)),
-      db.select().from(pipelineStages).orderBy(asc(pipelineStages.sortOrder)),
+      db.select().from(pipelineStages).where(input?.pipeline ? eq(pipelineStages.pipeline, input.pipeline) : undefined).orderBy(asc(pipelineStages.sortOrder)),
     ]);
 
     const byProduct = prods.map((p) => {
@@ -168,8 +176,15 @@ export const dashboardRouter = router({
       return { id: s.id, name: s.name, kind: s.kind, count: inStage.length, value: inStage.reduce((a, d) => a + Number(d.value), 0) };
     });
 
+    const split = (["novos", "carteira", "incompany"] as const).map((p) => {
+      const won = wonThisMonth.filter((d) => d.pipeline === p);
+      const opn = open.filter((d) => d.pipeline === p);
+      return { pipeline: p, wonValue: won.reduce((a, d) => a + Number(d.value), 0), wonCount: won.length, openValue: opn.reduce((a, d) => a + Number(d.value), 0), openCount: opn.length };
+    });
+
     return {
       month: monthIso,
+      split,
       funnel,
       wonMonth: { value: wonMonthValue, count: wonThisMonth.length, seats: wonThisMonth.reduce((a, d) => a + d.seats, 0) },
       goal: { target, ...goalProgress(wonMonthValue, target) },

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { trpc } from "../lib/trpc";
 import { STATUS_LABEL } from "../lib/format";
+import { PIPELINE_LABEL, type Pipeline } from "@shared/rules";
 import { Button, Card, Dot, ErrorText, Field, Input, PageHeader, Select, Tabs } from "../components/ui";
 
 type Aba = "formacoes" | "etapas" | "checklist" | "metas" | "equipe" | "senha";
@@ -123,11 +124,15 @@ function Stages() {
   const save = trpc.settings.saveStage.useMutation({ onSuccess: inv });
   const rm = trpc.settings.removeStage.useMutation({ onSuccess: inv });
   const [name, setName] = useState("");
-  const stages = lookups.data?.stages ?? [];
+  const [pipeline, setPipeline] = useState<Pipeline>("novos");
+  const stages = lookups.data?.stages.filter((s) => s.pipeline === pipeline) ?? [];
   return (
     <Card className="p-6 max-w-3xl">
-      <h3 className="text-lg mb-1">Etapas do funil</h3>
-      <p className="text-[13px] text-gray-2 mb-4">As mesmas etapas valem para todas as formações. A chance (%) alimenta a previsão ponderada do painel.</p>
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-1">
+        <h3 className="text-lg">Etapas do funil</h3>
+        <Tabs value={pipeline} onChange={setPipeline} items={(Object.keys(PIPELINE_LABEL) as Pipeline[]).map((p) => ({ value: p, label: PIPELINE_LABEL[p] }))} />
+      </div>
+      <p className="text-[13px] text-gray-2 mb-4">Cada funil tem suas etapas. A chance (%) alimenta a previsão ponderada do painel.</p>
       <div className="space-y-2">
         {stages.map((s, i) => (
           <div key={s.id} className="grid grid-cols-[1fr_130px_90px_70px_32px] gap-2 items-center">
@@ -146,7 +151,7 @@ function Stages() {
       </div>
       <div className="flex gap-2 mt-4 pt-4 border-t border-line">
         <Input placeholder="Nova etapa" value={name} onChange={(e) => setName(e.target.value)} />
-        <Button disabled={!name.trim()} onClick={() => save.mutate({ name, kind: "aberto", probability: 50, sortOrder: -1 }, { onSuccess: () => setName("") })}>Adicionar</Button>
+        <Button disabled={!name.trim()} onClick={() => save.mutate({ pipeline, name, kind: "aberto", probability: 50, sortOrder: -1 }, { onSuccess: () => setName("") })}>Adicionar</Button>
       </div>
       <ErrorText error={save.error ?? rm.error} />
     </Card>

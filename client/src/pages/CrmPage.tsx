@@ -3,26 +3,38 @@ import { Link, useSearchParams } from "react-router-dom";
 import { trpc, type Out } from "../lib/trpc";
 import { brl, daysSince, relDue, STATUS_LABEL } from "../lib/format";
 import { Button, Card, cx, Drawer, ErrorText, Field, Input, Modal, PageHeader, Pill, Select, Tabs, Textarea } from "../components/ui";
-import { isStale } from "@shared/rules";
+import { isStale, PIPELINE_LABEL, type Pipeline } from "@shared/rules";
 
 type BoardDeal = Out["deals"]["board"]["deals"][number];
 
+const SUBTITLE: Record<Pipeline, string> = {
+  novos: "Empresas e pessoas que ainda não compraram. Todo negócio aberto tem uma próxima ação com data.",
+  carteira: "Clientes que já compraram. Cada venda ganha abre aqui a próxima conversa de recompra.",
+  incompany: "Projetos sob medida para empresas, de clientes novos ou da carteira.",
+};
+
 export default function CrmPage() {
   const [params, setParams] = useSearchParams();
+  const pipeline = (params.get("funil") as Pipeline) || "novos";
+  const setPipeline = (p: Pipeline) => setParams({ funil: p });
   const [productId, setProductId] = useState<number | null>(null);
+  const [notice, setNotice] = useState("");
   const [q, setQ] = useState("");
   const [creating, setCreating] = useState(false);
   const [dragId, setDragId] = useState<number | null>(null);
   const [losing, setLosing] = useState<{ id: number; stageId: number } | null>(null);
   const openId = params.get("negocio") ? Number(params.get("negocio")) : null;
+  const openDeal = (id: number | null) => setParams(id ? { funil: pipeline, negocio: String(id) } : { funil: pipeline });
 
   const lookups = trpc.settings.lookups.useQuery();
-  const board = trpc.deals.board.useQuery({ productId, q });
+  const board = trpc.deals.board.useQuery({ pipeline, productId: pipeline === "incompany" ? null : productId, q });
   const utils = trpc.useUtils();
   const move = trpc.deals.move.useMutation({
-    onSuccess: () => {
+    onSuccess: (r) => {
       utils.deals.board.invalidate();
       utils.dashboard.invalidate();
+      utils.activities.agenda.invalidate();
+      if (r.recompraId) setNotice("Venda ganha. A oportunidade de recompra já foi criada no funil Recompra, com data para conversar.");
     },
   });
 
@@ -51,17 +63,36 @@ export default function CrmPage() {
     <>
       <PageHeader
         title="Funil comercial"
-        subtitle="Arraste os cards entre as etapas. Todo negócio aberto deve ter uma próxima ação com data."
+        subtitle={SUBTITLE[pipeline]}
         actions={<Button onClick={() => setCreating(true)}>+ Novo negócio</Button>}
       />
+      <div className="flex gap-1 mb-5 border-b border-line">
+        {(Object.keys(PIPELINE_LABEL) as Pipeline[]).map((p) => (
+          <button
+            key={p}
+            onClick={() => setPipeline(p)}
+            className={cx("px-4 pb-3 -mb-px font-display font-semibold text-[17px] border-b-2 transition cursor-pointer", pipeline === p ? "border-blue text-ink" : "border-transparent text-gray-1 hover:text-ink")}
+          >
+            {PIPELINE_LABEL[p]}
+          </button>
+        ))}
+      </div>
       <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
-        <Tabs
-          value={productId}
-          onChange={setProductId}
-          items={[{ value: null, label: "Todos" }, ...(lookups.data?.products.filter((p) => p.active).map((p) => ({ value: p.id as number | null, label: p.name })) ?? [])]}
-        />
+        {pipeline !== "incompany" ? (
+          <Tabs
+            value={productId}
+            onChange={setProductId}
+            items={[{ value: null, label: "Todas as formações" }, ...(lookups.data?.products.filter((p) => p.active && p.code !== "INC").map((p) => ({ value: p.id as number | null, label: p.code })) ?? [])]}
+          />
+        ) : <span />}
         <Input placeholder="Buscar negócio ou empresa" value={q} onChange={(e) => setQ(e.target.value)} className="!w-64" />
       </div>
+      {notice && (
+        <div className="mb-4 rounded-2xl bg-royal text-white px-4 py-3 text-sm flex justify-between gap-4">
+          <span>{notice}</span>
+          <button className="text-white/60 hover:text-white cursor-pointer" onClick={() => setNotice("")}>×</button>
+        </div>
+      )}
 
       <div className="flex gap-3 overflow-x-auto pb-4 -mx-2 px-2">
         {[...openStages, ...closedStages].map((s) => {
@@ -83,7 +114,7 @@ export default function CrmPage() {
               </div>
               <div className="space-y-2 min-h-16">
                 {items.map((d) => (
-                  <DealCard key={d.id} d={d} kind={s.kind} onOpen={() => setParams({ negocio: String(d.id) })} onDrag={() => setDragId(d.id)} />
+                  <DealCard key={d.id} d={d} kind={s.kind} onOpen={() => openDeal(d.id)} onDrag={() => setDragId(d.id)} />
                 ))}
               </div>
             </div>
@@ -91,7 +122,7 @@ export default function CrmPage() {
         })}
       </div>
 
-      <NewDealModal open={creating} onClose={() => setCreating(false)} defaultProductId={productId} />
+      <NewDealModal open={creating} onClose={() => setCreating(false)} defaultProductId={productId} pipeline={pipeline} />
       <LostModal
         target={losing}
         onClose={() => setLosing(null)}
@@ -100,8 +131,8 @@ export default function CrmPage() {
           setLosing(null);
         }}
       />
-      <Drawer open={openId != null} onClose={() => setParams({})}>
-        {openId != null && <DealDetail id={openId} onClose={() => setParams({})} />}
+      <Drawer open={openId != null} onClose={() => openDeal(null)}>
+        {openId != null && <DealDetail id={openId} onClose={() => openDeal(null)} onRecompra={() => setNotice("Venda ganha. A oportunidade de recompra já foi criada no funil Recompra, com data para conversar.")} />}
       </Drawer>
       <ErrorText error={move.error} />
     </>
@@ -160,18 +191,20 @@ const plusDays = (n: number) => {
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 };
 
-export function NewDealModal({ open, onClose, defaultProductId, companyId }: { open: boolean; onClose: () => void; defaultProductId?: number | null; companyId?: number }) {
+export function NewDealModal({ open, onClose, defaultProductId, companyId, pipeline }: { open: boolean; onClose: () => void; defaultProductId?: number | null; companyId?: number; pipeline?: Pipeline }) {
   const lookups = trpc.settings.lookups.useQuery();
   const companies = trpc.companies.list.useQuery(undefined, { enabled: open });
   const classes = trpc.classes.list.useQuery(undefined, { enabled: open });
   const utils = trpc.useUtils();
-  const [f, setF] = useState({ companyId: companyId ?? 0, newCompany: "", contactName: "", productId: defaultProductId ?? 0, seats: 1, value: "", type: "novo", classId: 0, action: "", actionDate: plusDays(2), source: "" });
+  const incProduct = lookups.data?.products.find((p) => p.code === "INC");
+  const [f, setF] = useState({ companyId: companyId ?? 0, newCompany: "", contactName: "", productId: defaultProductId ?? 0, seats: 1, value: "", type: pipeline === "carteira" ? "renovacao" : "novo", classId: 0, action: "", actionDate: plusDays(2), source: "", pipeline: (pipeline ?? "") as Pipeline | "" });
+  const productId = f.pipeline === "incompany" && incProduct ? incProduct.id : f.productId;
   const contacts = trpc.contacts.list.useQuery({ companyId: f.companyId || undefined }, { enabled: open && !!f.companyId });
   const [contactId, setContactId] = useState(0);
   const createCompany = trpc.companies.create.useMutation();
   const createContact = trpc.contacts.create.useMutation();
   const create = trpc.deals.create.useMutation();
-  const product = lookups.data?.products.find((p) => p.id === f.productId);
+  const product = lookups.data?.products.find((p) => p.id === productId);
   const suggested = product?.defaultPrice ? Number(product.defaultPrice) * f.seats : 0;
   const company = companies.data?.find((c) => c.id === f.companyId);
 
@@ -185,7 +218,8 @@ export function NewDealModal({ open, onClose, defaultProductId, companyId }: { o
       title: `${companyName || f.contactName || "Negócio"}${product ? ` · ${product.code}` : ""}${f.seats > 1 ? ` ${f.seats} vagas` : ""}`,
       companyId: cid,
       contactId: pid,
-      productId: f.productId || null,
+      productId: productId || null,
+      pipeline: f.pipeline || undefined,
       seats: f.seats,
       value: f.value ? Number(f.value) : suggested,
       type: f.type as "novo",
@@ -223,8 +257,14 @@ export function NewDealModal({ open, onClose, defaultProductId, companyId }: { o
           </Field>
         )}
         {!contactId && <Field label="Nome do contato"><Input value={f.contactName} onChange={(e) => setF({ ...f, contactName: e.target.value })} /></Field>}
+        <Field label="Funil" hint={!f.pipeline ? "Automático: cliente que já comprou vai para Recompra" : undefined}>
+          <Select value={f.pipeline} onChange={(e) => setF({ ...f, pipeline: e.target.value as Pipeline | "" })}>
+            <option value="">Automático</option>
+            {(Object.keys(PIPELINE_LABEL) as Pipeline[]).map((p) => <option key={p} value={p}>{PIPELINE_LABEL[p]}</option>)}
+          </Select>
+        </Field>
         <Field label="Formação">
-          <Select value={f.productId} onChange={(e) => setF({ ...f, productId: Number(e.target.value), classId: 0 })}>
+          <Select value={productId} disabled={f.pipeline === "incompany"} onChange={(e) => setF({ ...f, productId: Number(e.target.value), classId: 0 })}>
             <option value={0}>Escolha…</option>
             {lookups.data?.products.filter((p) => p.active).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </Select>
@@ -232,7 +272,7 @@ export function NewDealModal({ open, onClose, defaultProductId, companyId }: { o
         <Field label="Turma (opcional)">
           <Select value={f.classId} onChange={(e) => setF({ ...f, classId: Number(e.target.value) })}>
             <option value={0}>Definir depois</option>
-            {classes.data?.filter((c) => !f.productId || c.productId === f.productId).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            {classes.data?.filter((c) => !productId || c.productId === productId).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </Select>
         </Field>
         <Field label="Vagas"><Input type="number" min={1} value={f.seats} onChange={(e) => setF({ ...f, seats: Number(e.target.value) || 1 })} /></Field>
@@ -267,7 +307,7 @@ export function NewDealModal({ open, onClose, defaultProductId, companyId }: { o
   );
 }
 
-function DealDetail({ id, onClose }: { id: number; onClose: () => void }) {
+function DealDetail({ id, onClose, onRecompra }: { id: number; onClose: () => void; onRecompra: () => void }) {
   const q = trpc.deals.get.useQuery({ id });
   const lookups = trpc.settings.lookups.useQuery();
   const classes = trpc.classes.list.useQuery();
@@ -278,7 +318,7 @@ function DealDetail({ id, onClose }: { id: number; onClose: () => void }) {
     utils.activities.agenda.invalidate();
   };
   const update = trpc.deals.update.useMutation({ onSuccess: refresh });
-  const move = trpc.deals.move.useMutation({ onSuccess: refresh });
+  const move = trpc.deals.move.useMutation({ onSuccess: (r) => { refresh(); if (r.recompraId) onRecompra(); } });
   const addAct = trpc.activities.create.useMutation({ onSuccess: refresh });
   const toggle = trpc.activities.toggle.useMutation({ onSuccess: refresh });
   const remove = trpc.deals.remove.useMutation({ onSuccess: () => { refresh(); onClose(); } });
@@ -288,6 +328,7 @@ function DealDetail({ id, onClose }: { id: number; onClose: () => void }) {
   if (!q.data) return <div className="p-8 text-gray-1">Carregando…</div>;
   const d = q.data.deal;
   const stage = lookups.data?.stages.find((s) => s.id === d.stageId);
+  const stages = lookups.data?.stages.filter((s) => s.pipeline === d.pipeline) ?? [];
   const product = lookups.data?.products.find((p) => p.id === d.productId);
   const pending = q.data.activities.filter((a) => a.dueAt && !a.doneAt);
   const history = q.data.activities.filter((a) => !(a.dueAt && !a.doneAt));
@@ -299,6 +340,7 @@ function DealDetail({ id, onClose }: { id: number; onClose: () => void }) {
         <button onClick={onClose} className="text-gray-1 hover:text-ink text-2xl leading-none cursor-pointer">×</button>
       </div>
       <div className="flex flex-wrap gap-2 mb-6">
+        <Pill>{PIPELINE_LABEL[d.pipeline]}</Pill>
         {product && <Pill color={product.color}>{product.name}</Pill>}
         {stage && <Pill color={stage.kind === "ganho" ? "#1F9D6B" : stage.kind === "perdido" ? "#D8453B" : undefined}>{stage.name}</Pill>}
         {d.companyId && <Link to={`/empresas/${d.companyId}`} className="text-[13px] text-blue self-center">ver empresa →</Link>}
@@ -307,7 +349,7 @@ function DealDetail({ id, onClose }: { id: number; onClose: () => void }) {
       <div className="mb-6">
         <div className="text-[12px] font-semibold text-gray-2 mb-2">Mover para</div>
         <div className="flex flex-wrap gap-1.5">
-          {lookups.data?.stages.map((s) => (
+          {stages.map((s) => (
             <button
               key={s.id}
               disabled={s.id === d.stageId || move.isPending}
@@ -407,7 +449,7 @@ function DealDetail({ id, onClose }: { id: number; onClose: () => void }) {
         <Button variant="danger" size="sm" onClick={() => confirm("Apagar este negócio?") && remove.mutate({ id: d.id })}>Apagar negócio</Button>
       </div>
 
-      <LostModal target={lost ? d : null} onClose={() => setLost(false)} onConfirm={(reason) => { move.mutate({ id: d.id, stageId: lookups.data!.stages.find((s) => s.kind === "perdido")!.id, lostReason: reason }); setLost(false); }} />
+      <LostModal target={lost ? d : null} onClose={() => setLost(false)} onConfirm={(reason) => { move.mutate({ id: d.id, stageId: stages.find((s) => s.kind === "perdido")!.id, lostReason: reason }); setLost(false); }} />
     </div>
   );
 }

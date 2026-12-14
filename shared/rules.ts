@@ -93,3 +93,19 @@ export function crossSellSuggestions(boughtProductIds: number[], products: { id:
   const bought = new Set(boughtProductIds);
   return products.filter((p) => p.active && !bought.has(p.id)).sort((a, b) => a.sortOrder - b.sortOrder).map((p) => p.id);
 }
+
+/**
+ * Quando puxar a conversa de recompra: 30 dias antes do fim da turma comprada
+ * (se ainda estiver no futuro), senão 60 dias depois do ganho.
+ */
+export function recompraDueDate(wonAt: Date, classEnd: string | null): Date {
+  if (classEnd) {
+    const d = new Date(classEnd + "T12:00:00Z");
+    d.setUTCDate(d.getUTCDate() - 30);
+    if (d.getTime() > wonAt.getTime() + 7 * 86_400_000) return d;
+  }
+  return new Date(wonAt.getTime() + 60 * 86_400_000);
+}
+
+export type Pipeline = "novos" | "carteira" | "incompany";
+export const PIPELINE_LABEL: Record<Pipeline, string> = { novos: "Novos clientes", carteira: "Recompra", incompany: "In Company" };

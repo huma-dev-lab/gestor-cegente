@@ -1,14 +1,15 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import { and, asc, desc, eq, ilike, isNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, isNull, or, sql, type SQL } from "drizzle-orm";
 import { router, protectedProcedure } from "../trpc";
 import { db } from "../db";
 import { activities, classes, companies, contacts, deals, enrollments, pipelineStages, products, users } from "../schema";
-import { crossSellSuggestions } from "../../shared/rules";
+import { crossSellSuggestions, recompraDueDate } from "../../shared/rules";
 
 const money = z.union([z.number(), z.string()]).transform((v) => String(Number(v) || 0));
 const optId = z.number().int().positive().nullable().optional();
 const optStr = z.string().trim().max(2000).nullable().optional();
+const pipelineZ = z.enum(["novos", "carteira", "incompany"]);
 
 /* ---------- Empresas ---------- */
 
@@ -131,6 +132,7 @@ export const contactsRouter = router({
 
 const dealInput = z.object({
   title: z.string().trim().min(1).max(200),
+  pipeline: pipelineZ.optional(),
   companyId: optId,
   contactId: optId,
   productId: optId,
@@ -153,16 +155,77 @@ async function stageById(id: number) {
   return s;
 }
 
+async function isClient(companyId: number) {
+  const [r] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(deals)
+    .innerJoin(pipelineStages, eq(pipelineStages.id, deals.stageId))
+    .where(and(eq(deals.companyId, companyId), eq(pipelineStages.kind, "ganho")));
+  return r.n > 0;
+}
+
+/**
+ * Venda ganha abre a próxima conversa na carteira, se a empresa ainda não tiver
+ * uma oportunidade de recompra em aberto. A data vem do fim da turma (ou +60 dias).
+ */
+async function openRecompra(won: typeof deals.$inferSelect, userId: number) {
+  if (!won.companyId) return null;
+  const existing = await db
+    .select({ id: deals.id })
+    .from(deals)
+    .innerJoin(pipelineStages, eq(pipelineStages.id, deals.stageId))
+    .where(and(eq(deals.companyId, won.companyId), eq(deals.pipeline, "carteira"), eq(pipelineStages.kind, "aberto")));
+  if (existing.length) return null;
+  const [first] = await db
+    .select()
+    .from(pipelineStages)
+    .where(and(eq(pipelineStages.pipeline, "carteira"), eq(pipelineStages.kind, "aberto")))
+    .orderBy(asc(pipelineStages.sortOrder))
+    .limit(1);
+  if (!first) return null;
+  const [company] = await db.select({ name: companies.name }).from(companies).where(eq(companies.id, won.companyId));
+  let classEnd: string | null = null;
+  if (won.classId) {
+    const [c] = await db.select({ endDate: classes.endDate }).from(classes).where(eq(classes.id, won.classId));
+    classEnd = c?.endDate ?? null;
+  }
+  const due = recompraDueDate(new Date(), classEnd);
+  const [row] = await db
+    .insert(deals)
+    .values({
+      title: `${company?.name ?? "Cliente"} · recompra`,
+      pipeline: "carteira",
+      companyId: won.companyId,
+      contactId: won.contactId,
+      stageId: first.id,
+      ownerId: won.ownerId ?? userId,
+      type: "renovacao",
+      value: "0",
+      seats: 0,
+    })
+    .returning();
+  await db.insert(activities).values({
+    type: "tarefa",
+    text: "Conversar sobre a próxima formação (recompra)",
+    dueAt: due,
+    dealId: row.id,
+    companyId: row.companyId,
+    ownerId: row.ownerId,
+  });
+  return row;
+}
+
 export const dealsRouter = router({
   board: protectedProcedure
-    .input(z.object({ productId: z.number().nullable().optional(), ownerId: z.number().nullable().optional(), q: z.string().optional() }).optional())
+    .input(z.object({ pipeline: pipelineZ.default("novos"), productId: z.number().nullable().optional(), ownerId: z.number().nullable().optional(), q: z.string().optional() }).optional())
     .query(async ({ input }) => {
-      const conds = [];
+      const pipeline = input?.pipeline ?? "novos";
+      const conds: (SQL | undefined)[] = [eq(deals.pipeline, pipeline)];
       if (input?.productId) conds.push(eq(deals.productId, input.productId));
       if (input?.ownerId) conds.push(eq(deals.ownerId, input.ownerId));
       if (input?.q?.trim()) conds.push(or(ilike(deals.title, `%${input.q.trim()}%`), ilike(companies.name, `%${input.q.trim()}%`)));
       const [stages, rows] = await Promise.all([
-        db.select().from(pipelineStages).orderBy(asc(pipelineStages.sortOrder)),
+        db.select().from(pipelineStages).where(eq(pipelineStages.pipeline, pipeline)).orderBy(asc(pipelineStages.sortOrder)),
         db
           .select({
             id: deals.id, title: deals.title, value: deals.value, seats: deals.seats, type: deals.type, stageId: deals.stageId,
@@ -178,7 +241,7 @@ export const dealsRouter = router({
           .leftJoin(contacts, eq(contacts.id, deals.contactId))
           .leftJoin(products, eq(products.id, deals.productId))
           .leftJoin(users, eq(users.id, deals.ownerId))
-          .where(conds.length ? and(...conds) : undefined)
+          .where(and(...conds))
           .orderBy(desc(deals.updatedAt)),
       ]);
       return { stages, deals: rows };
@@ -198,9 +261,24 @@ export const dealsRouter = router({
 
   create: protectedProcedure.input(dealInput).mutation(async ({ input, ctx }) => {
     const { nextAction, ...data } = input;
+    // Sem funil informado: quem já comprou vai para a carteira, o resto é novo cliente.
+    if (!data.pipeline) {
+      const [inc] = data.productId ? await db.select({ code: products.code }).from(products).where(eq(products.id, data.productId)) : [];
+      data.pipeline = inc?.code === "INC" ? "incompany" : data.companyId && (await isClient(data.companyId)) ? "carteira" : "novos";
+    }
+    if (!data.type && data.companyId && (await isClient(data.companyId))) data.type = "renovacao";
     let stageId = data.stageId;
-    if (!stageId) {
-      const [first] = await db.select().from(pipelineStages).where(eq(pipelineStages.kind, "aberto")).orderBy(asc(pipelineStages.sortOrder)).limit(1);
+    if (stageId) {
+      const s = await stageById(stageId);
+      if (s.pipeline !== data.pipeline) throw new TRPCError({ code: "BAD_REQUEST", message: "Etapa de outro funil" });
+    } else {
+      const [first] = await db
+        .select()
+        .from(pipelineStages)
+        .where(and(eq(pipelineStages.kind, "aberto"), eq(pipelineStages.pipeline, data.pipeline)))
+        .orderBy(asc(pipelineStages.sortOrder))
+        .limit(1);
+      if (!first) throw new TRPCError({ code: "BAD_REQUEST", message: "Funil sem etapas" });
       stageId = first.id;
     }
     if (!data.value && data.productId) {
@@ -225,8 +303,9 @@ export const dealsRouter = router({
     .mutation(async ({ input, ctx }) => {
       const [current] = await db.select().from(deals).where(eq(deals.id, input.id));
       if (!current) throw new TRPCError({ code: "NOT_FOUND" });
-      if (current.stageId === input.stageId) return current;
+      if (current.stageId === input.stageId) return { ...current, recompraId: null as number | null };
       const [from, to] = await Promise.all([stageById(current.stageId), stageById(input.stageId)]);
+      if (to.pipeline !== current.pipeline) throw new TRPCError({ code: "BAD_REQUEST", message: "Etapa de outro funil" });
       if (to.kind === "perdido" && !input.lostReason) throw new TRPCError({ code: "BAD_REQUEST", message: "Informe o motivo da perda" });
       const [row] = await db
         .update(deals)
@@ -246,7 +325,12 @@ export const dealsRouter = router({
         ownerId: ctx.user.id,
         doneAt: new Date(),
       });
-      return row;
+      // Negócio fechado não deixa tarefa pendurada na agenda.
+      if (to.kind !== "aberto") {
+        await db.update(activities).set({ doneAt: new Date() }).where(and(eq(activities.dealId, row.id), isNull(activities.doneAt)));
+      }
+      const recompra = to.kind === "ganho" && from.kind !== "ganho" ? await openRecompra(row, ctx.user.id) : null;
+      return { ...row, recompraId: recompra?.id ?? null };
     }),
 
   remove: protectedProcedure.input(z.object({ id: z.number() })).mutation(async ({ input }) => {

@@ -2,12 +2,14 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { trpc } from "../lib/trpc";
 import { brl, dateBR, daysSince, dayMonth, relDue } from "../lib/format";
-import { Card, Dot, Empty, PageHeader, Pill, Progress, Stat, Tabs } from "../components/ui";
+import { Card, cx, Dot, Empty, PageHeader, Pill, Progress, Stat, Tabs } from "../components/ui";
+import { PIPELINE_LABEL, type Pipeline } from "@shared/rules";
 
 export default function DashboardPage() {
   const [productId, setProductId] = useState<number | null>(null);
+  const [pipeline, setPipeline] = useState<Pipeline | null>(null);
   const lookups = trpc.settings.lookups.useQuery();
-  const sum = trpc.dashboard.summary.useQuery({ productId });
+  const sum = trpc.dashboard.summary.useQuery({ productId, pipeline });
   const trend = trpc.dashboard.trend.useQuery();
   const agenda = trpc.activities.agenda.useQuery({ mine: true });
   const checklist = trpc.sessions.pending.useQuery({ untilDays: 7 });
@@ -35,6 +37,20 @@ export default function DashboardPage() {
 
       {s && (
         <>
+          <div className="grid grid-cols-3 gap-4 mb-4">
+            {s.split.map((sp) => (
+              <button
+                key={sp.pipeline}
+                onClick={() => setPipeline(pipeline === sp.pipeline ? null : sp.pipeline)}
+                className={cx("text-left rounded-[20px] border p-5 transition cursor-pointer", pipeline === sp.pipeline ? "bg-ink text-white border-ink" : "bg-white border-line/70 hover:border-ink/20")}
+              >
+                <div className={cx("text-[12px] font-semibold mb-2", pipeline === sp.pipeline ? "text-white/60" : "text-gray-2")}>Funil · {PIPELINE_LABEL[sp.pipeline]}</div>
+                <div className="display text-[22px] leading-none">{brl(sp.wonValue)} <span className={cx("text-sm font-normal", pipeline === sp.pipeline ? "text-white/60" : "text-gray-1")}>ganho no mês</span></div>
+                <div className={cx("text-[12px] mt-2", pipeline === sp.pipeline ? "text-white/70" : "text-gray-2")}>{sp.openCount} em aberto · {brl(sp.openValue)}</div>
+              </button>
+            ))}
+          </div>
+          {pipeline && <p className="text-[13px] text-gray-2 -mt-2 mb-4">Mostrando só o funil {PIPELINE_LABEL[pipeline]}. Clique de novo no cartão para ver tudo.</p>}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-4">
             <Stat accent label={`Vendido em ${monthName}`} value={brl(s.wonMonth.value)} sub={s.goal.target ? `${s.goal.pct}% da meta · faltam ${brl(s.goal.missing)}` : `${s.wonMonth.count} negócios · ${s.wonMonth.seats} vagas`} />
             <Stat label="Em negociação" value={brl(s.funnel.open)} sub={`${s.funnel.openCount} negócios abertos`} />
