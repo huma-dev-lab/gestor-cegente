@@ -1,0 +1,33 @@
+@import "tailwindcss";
+
+@font-face { font-family: "Inter Tight"; src: url("/fonts/InterTight-500.ttf") format("truetype"); font-weight: 500; font-display: swap; }
+@font-face { font-family: "Inter Tight"; src: url("/fonts/InterTight-600.ttf") format("truetype"); font-weight: 600; font-display: swap; }
+@font-face { font-family: "Inter"; src: url("/fonts/Inter-400.ttf") format("truetype"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Inter"; src: url("/fonts/Inter-600.ttf") format("truetype"); font-weight: 600; font-display: swap; }
+
+@theme {
+  --color-paper: #F4F3EF;
+  --color-ink: #0D0D10;
+  --color-blue: #3B5BFF;
+  --color-royal: #1E2B7D;
+  --color-gray-1: #9A9BA2;
+  --color-gray-2: #74757C;
+  --color-line: #E3E1DA;
+  --color-card: #FFFFFF;
+  --color-ok: #1F9D6B;
+  --color-warn: #E39A1B;
+  --color-bad: #D8453B;
+  --font-sans: "Inter", system-ui, sans-serif;
+  --font-display: "Inter Tight", "Inter", system-ui, sans-serif;
+  --radius-card: 20px;
+}
+
+@layer base {
+  html, body, #root { height: 100%; }
+  body { background: var(--color-paper); color: var(--color-ink); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+  h1, h2, h3 { font-family: var(--font-display); font-weight: 600; letter-spacing: -0.02em; }
+  ::selection { background: #3B5BFF33; }
+}
+@layer utilities {
+  .display { font-family: var(--font-display); font-weight: 600; letter-spacing: -0.02em; }
+}
