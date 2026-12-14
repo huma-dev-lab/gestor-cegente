@@ -46,7 +46,6 @@ Mudou `server/schema.ts`? Rode `pnpm db:generate` e faça commit da migração e
 3. No serviço do app, variáveis:
    - `DATABASE_URL` = `${{Postgres.DATABASE_URL}}`
    - `JWT_SECRET` = um texto aleatório longo
-   - `NODE_ENV` = `production`
 4. Gere um domínio em Settings → Networking.
 5. Primeiro acesso: no shell do serviço, rode
    `ADMIN_EMAIL=... ADMIN_PASSWORD=... pnpm seed:prod`
