@@ -71,10 +71,24 @@ export const contacts = pgTable(
     jobTitle: varchar("job_title", { length: 120 }),
     companyId: integer("company_id").references(() => companies.id, { onDelete: "set null" }),
     notes: text("notes"),
+    /* Ficha de inscrição do aluno */
+    cpf: varchar("cpf", { length: 14 }),
+    birthDate: date("birth_date"),
+    cep: varchar("cep", { length: 10 }),
+    street: varchar("street", { length: 200 }),
+    complement: varchar("complement", { length: 120 }),
+    district: varchar("district", { length: 120 }),
+    city: varchar("city", { length: 120 }),
+    state: varchar("state", { length: 2 }),
+    badgeName: varchar("badge_name", { length: 80 }),
+    social: varchar("social", { length: 200 }),
+    area: varchar("area", { length: 120 }),
+    /** Quando aceitou o termo de uso de imagem e dados (LGPD). */
+    consentAt: timestamp("consent_at", { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [index("contacts_company_idx").on(t.companyId)],
+  (t) => [index("contacts_company_idx").on(t.companyId), index("contacts_cpf_idx").on(t.cpf), index("contacts_email_idx").on(t.email)],
 );
 
 /* ---------- CRM ---------- */
@@ -174,6 +188,9 @@ export const classes = pgTable("classes", {
   notes: text("notes"),
   /** Pasta da turma no Drive (crachás com nomes, fotos, certificados gerados). */
   driveFolderUrl: varchar("drive_folder_url", { length: 500 }),
+  /** Link público da ficha de inscrição (/inscricao/<token>). */
+  signupToken: varchar("signup_token", { length: 40 }).unique(),
+  signupOpen: boolean("signup_open").notNull().default(true),
   createdAt: createdAt(),
 });
 

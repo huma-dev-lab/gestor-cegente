@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { trpc } from "../lib/trpc";
 import { dateBR, STATUS_LABEL } from "../lib/format";
@@ -12,6 +12,7 @@ export default function ClassPage() {
   const q = trpc.classes.get.useQuery({ id });
   const [tab, setTab] = useState<"preparacao" | "alunos" | "encontros" | "frequencia" | "materiais">("alunos");
   const mats = trpc.materials.forClass.useQuery({ classId: id });
+  const [ficha, setFicha] = useState(false);
   const [matModal, setMatModal] = useState<{ open: boolean; editing: Material | null }>({ open: false, editing: null });
   const [edit, setEdit] = useState(false);
   const [enroll, setEnroll] = useState(false);
@@ -49,7 +50,7 @@ export default function ClassPage() {
       <div className="flex items-center justify-between mb-4">
         <Tabs value={tab} onChange={setTab} items={[{ value: "alunos", label: `Alunos (${students.length})` }, { value: "encontros", label: `Encontros (${sessions.length})` }, { value: "frequencia", label: "Frequência" }, { value: "preparacao", label: <>Preparação da turma {prepLate > 0 && <span className="text-bad">· {prepLate} atrasada(s)</span>}</> }, { value: "materiais", label: "Materiais" }]} />
         {tab === "materiais" && <Button onClick={() => setMatModal({ open: true, editing: null })}>+ Adicionar à galeria</Button>}
-        {tab === "alunos" && <Button onClick={() => setEnroll(true)}>+ Inscrever aluno</Button>}
+        {tab === "alunos" && <div className="flex gap-2"><Button variant="outline" onClick={() => setFicha(true)}>Ficha de inscrição</Button><Button onClick={() => setEnroll(true)}>+ Inscrever aluno</Button></div>}
         {tab === "encontros" && <Button onClick={() => setNewSession(true)}>+ Novo encontro</Button>}
       </div>
 
@@ -84,6 +85,7 @@ export default function ClassPage() {
           </Card>
         </div>
       )}
+      {ficha && <SignupLinkModal classId={c.id} onClose={() => setFicha(false)} />}
       <MaterialModal open={matModal.open} editing={matModal.editing} target={{ classId: c.id }} onClose={() => setMatModal({ open: false, editing: null })} />
 
       {tab === "alunos" && (
@@ -250,6 +252,36 @@ export function SessionFormModal({ classId, onClose, initial }: { classId: numbe
         <Button variant="ghost" onClick={onClose}>Cancelar</Button>
         <Button disabled={!f.title.trim() || !f.date} onClick={() => (initial ? update.mutate({ id: initial.id, ...payload }) : create.mutate({ classId, ...payload }))}>Salvar</Button>
       </div>
+    </Modal>
+  );
+}
+
+/** Link público da ficha de inscrição da turma. */
+function SignupLinkModal({ classId, onClose }: { classId: number; onClose: () => void }) {
+  const link = trpc.signup.link.useMutation();
+  const [copied, setCopied] = useState(false);
+  const ran = useRef(false);
+  useEffect(() => {
+    if (!ran.current) { ran.current = true; link.mutate({ classId }); }
+  }, [classId, link]);
+  const url = link.data ? `${window.location.origin}/inscricao/${link.data.token}` : "";
+  return (
+    <Modal open onClose={onClose} title="Ficha de inscrição">
+      <p className="text-sm text-gray-2 mb-4">Mande este link para os alunos (ou para o RH da empresa). Cada ficha preenchida entra direto na lista de alunos da turma, com o termo de imagem e dados aceito.</p>
+      {link.data ? (
+        <div className="space-y-4">
+          <div className="flex gap-2">
+            <Input readOnly value={url} onFocus={(e) => e.target.select()} />
+            <Button onClick={() => { navigator.clipboard?.writeText(url); setCopied(true); }}>{copied ? "Copiado" : "Copiar"}</Button>
+          </div>
+          <div className="flex items-center justify-between rounded-xl bg-paper px-4 py-3">
+            <span className="text-sm">{link.data.open ? "Inscrições abertas" : "Inscrições fechadas"}</span>
+            <Button size="sm" variant="outline" onClick={() => link.mutate({ classId, open: !link.data!.open })}>{link.data.open ? "Fechar inscrições" : "Reabrir"}</Button>
+          </div>
+          <a href={url} target="_blank" rel="noreferrer" className="text-[13px] text-blue hover:underline">Abrir a ficha ↗</a>
+        </div>
+      ) : <div className="text-gray-1 text-sm">Gerando link…</div>}
+      <ErrorText error={link.error} />
     </Modal>
   );
 }

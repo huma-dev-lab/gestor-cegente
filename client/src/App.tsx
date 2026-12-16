@@ -1,4 +1,4 @@
-import { NavLink, Navigate, Route, Routes } from "react-router-dom";
+import { NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { trpc } from "./lib/trpc";
 import { cx } from "./components/ui";
 import LoginPage from "./pages/LoginPage";
@@ -14,6 +14,8 @@ import SessionPage from "./pages/SessionPage";
 import ChecklistPage from "./pages/ChecklistPage";
 import SettingsPage from "./pages/SettingsPage";
 import LibraryPage from "./pages/LibraryPage";
+import SignupPage from "./pages/SignupPage";
+import ContactPage from "./pages/ContactPage";
 
 const NAV = [
   { group: "Comercial", items: [
@@ -32,6 +34,12 @@ const NAV = [
 ];
 
 export default function App() {
+  // A ficha de inscrição é pública: não passa pelo login.
+  if (useLocation().pathname.startsWith("/inscricao/")) return <Routes><Route path="/inscricao/:token" element={<SignupPage />} /></Routes>;
+  return <Gestor />;
+}
+
+function Gestor() {
   const me = trpc.auth.me.useQuery();
   const utils = trpc.useUtils();
   const logout = trpc.auth.logout.useMutation({ onSuccess: () => utils.auth.me.invalidate() });
@@ -76,6 +84,7 @@ export default function App() {
             <Route path="/empresas" element={<CompaniesPage />} />
             <Route path="/empresas/:id" element={<CompanyPage />} />
             <Route path="/contatos" element={<ContactsPage />} />
+            <Route path="/contatos/:id" element={<ContactPage />} />
             <Route path="/turmas" element={<ClassesPage />} />
             <Route path="/turmas/:id" element={<ClassPage />} />
             <Route path="/encontros/:id" element={<SessionPage />} />

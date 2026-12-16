@@ -3,6 +3,7 @@ import { authRouter, dashboardRouter, settingsRouter } from "./core";
 import { activitiesRouter, companiesRouter, contactsRouter, dealsRouter } from "./crm";
 import { classesRouter, sessionsRouter } from "./training";
 import { materialsRouter } from "./materials";
+import { signupRouter } from "./signup";
 
 export const appRouter = router({
   auth: authRouter,
@@ -15,6 +16,7 @@ export const appRouter = router({
   classes: classesRouter,
   sessions: sessionsRouter,
   materials: materialsRouter,
+  signup: signupRouter,
 });
 
 export type AppRouter = typeof appRouter;

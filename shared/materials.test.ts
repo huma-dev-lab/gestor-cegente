@@ -15,3 +15,16 @@ describe("materiais", () => {
     expect(materialKindForTask("Comprar café")).toBeNull();
   });
 });
+
+import { companyKey, cpfFormat, cpfValid } from "./signup";
+describe("ficha de inscrição", () => {
+  it("valida CPF", () => {
+    expect(cpfValid("529.982.247-25")).toBe(true);
+    expect(cpfValid("111.111.111-11")).toBe(false);
+    expect(cpfValid("529.982.247-24")).toBe(false);
+    expect(cpfFormat("52998224725")).toBe("529.982.247-25");
+  });
+  it("compara empresas", () => {
+    expect(companyKey("Metaltec do Brasil LTDA")).toBe(companyKey("METALTEC DO BRASIL"));
+  });
+});

@@ -15,6 +15,7 @@ import { hashPassword } from "./auth";
 import { CHECKLIST_TEMPLATES, EVENT_PRODUCTS } from "../shared/checklistTemplates";
 import { applyClassTemplate, applySessionTemplate } from "./checklist";
 import { LIBRARY } from "./libraryData";
+import { IMPORT_SOURCE, maybeImport } from "./importBase";
 
 const PRODUCTS = [
   { code: "GP", name: "Gestão na Prática", color: "#1E8C87", defaultPrice: "4900", sortOrder: 1 },
@@ -228,7 +229,18 @@ if (process.env.RESET_DEMO === "1") {
   console.log("Dados de negócio apagados (RESET_DEMO).");
 }
 
+// WIPE_BEFORE_IMPORT=1 + IMPORT_KEY: apaga a demonstração (dados e logins demo) antes de importar a base real, uma única vez.
+if (process.env.IMPORT_KEY && process.env.WIPE_BEFORE_IMPORT === "1") {
+  const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(deals).where(eq(deals.source, IMPORT_SOURCE));
+  if (n === 0) {
+    await db.execute(sql`truncate attendance, checklist_items, sessions, enrollments, classes, activities, deals, goals, contacts, companies restart identity cascade`);
+    await db.execute(sql`delete from users where email like '%@demo.local'`);
+    console.log("Demonstração apagada antes da importação.");
+  }
+}
+
 await base();
-if (process.argv.includes("--demo") || process.env.SEED_DEMO === "1" || process.env.RESET_DEMO === "1") await demo();
+await maybeImport();
+if (!process.env.IMPORT_KEY && (process.argv.includes("--demo") || process.env.SEED_DEMO === "1" || process.env.RESET_DEMO === "1")) await demo();
 await pg.end();
 console.log("Seed concluído.");

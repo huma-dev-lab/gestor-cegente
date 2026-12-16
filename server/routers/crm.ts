@@ -25,26 +25,37 @@ const companyInput = z.object({
 });
 
 export const companiesRouter = router({
-  list: protectedProcedure.input(z.object({ q: z.string().optional() }).optional()).query(async ({ input }) => {
-    const q = input?.q?.trim();
-    const rows = await db
-      .select({
-        id: companies.id,
-        name: companies.name,
-        city: companies.city,
-        segment: companies.segment,
-        ownerName: users.name,
-        openDeals: sql<number>`(select count(*)::int from deals d join pipeline_stages s on s.id = d.stage_id where d.company_id = ${companies.id} and s.kind = 'aberto')`,
-        wonValue: sql<string>`(select coalesce(sum(d.value),0) from deals d join pipeline_stages s on s.id = d.stage_id where d.company_id = ${companies.id} and s.kind = 'ganho')`,
-        students: sql<number>`(select count(*)::int from enrollments e where e.company_id = ${companies.id})`,
-      })
-      .from(companies)
-      .leftJoin(users, eq(users.id, companies.ownerId))
-      .where(q ? or(ilike(companies.name, `%${q}%`), ilike(companies.cnpj, `%${q}%`)) : undefined)
-      .orderBy(asc(companies.name))
-      .limit(500);
-    return rows;
-  }),
+  list: protectedProcedure
+    .input(z.object({ q: z.string().optional(), sort: z.enum(["ltv", "nome", "recente"]).optional(), onlyClients: z.boolean().optional() }).optional())
+    .query(async ({ input }) => {
+      const q = input?.q?.trim();
+      const won = sql`(select coalesce(sum(d.value),0) from deals d join pipeline_stages s on s.id = d.stage_id where d.company_id = ${companies.id} and s.kind = 'ganho')`;
+      const last = sql`(select max(d.closed_at) from deals d join pipeline_stages s on s.id = d.stage_id where d.company_id = ${companies.id} and s.kind = 'ganho')`;
+      const conds: (SQL | undefined)[] = [];
+      if (q) conds.push(or(ilike(companies.name, `%${q}%`), ilike(companies.cnpj, `%${q}%`), ilike(companies.notes, `%${q}%`)));
+      if (input?.onlyClients) conds.push(sql`${won} > 0`);
+      const sort = input?.sort ?? "ltv";
+      const rows = await db
+        .select({
+          id: companies.id,
+          name: companies.name,
+          city: companies.city,
+          segment: companies.segment,
+          ownerName: users.name,
+          openDeals: sql<number>`(select count(*)::int from deals d join pipeline_stages s on s.id = d.stage_id where d.company_id = ${companies.id} and s.kind = 'aberto')`,
+          wonValue: sql<string>`${won}`,
+          purchases: sql<number>`(select count(*)::int from deals d join pipeline_stages s on s.id = d.stage_id where d.company_id = ${companies.id} and s.kind = 'ganho')`,
+          lastPurchase: sql<string | null>`${last}`,
+          products: sql<string | null>`(select string_agg(distinct p.code, ' · ') from deals d join pipeline_stages s on s.id = d.stage_id join products p on p.id = d.product_id where d.company_id = ${companies.id} and s.kind = 'ganho')`,
+          students: sql<number>`(select count(distinct e.contact_id)::int from enrollments e where e.company_id = ${companies.id})`,
+        })
+        .from(companies)
+        .leftJoin(users, eq(users.id, companies.ownerId))
+        .where(conds.length ? and(...conds) : undefined)
+        .orderBy(...(sort === "nome" ? [asc(companies.name)] : sort === "recente" ? [sql`${last} desc nulls last`, asc(companies.name)] : [sql`${won} desc`, asc(companies.name)]))
+        .limit(2000);
+      return rows;
+    }),
 
   get: protectedProcedure.input(z.object({ id: z.number() })).query(async ({ input }) => {
     const [company] = await db.select().from(companies).where(eq(companies.id, input.id));
@@ -107,15 +118,42 @@ export const contactsRouter = router({
   list: protectedProcedure.input(z.object({ q: z.string().optional(), companyId: z.number().optional() }).optional()).query(async ({ input }) => {
     const q = input?.q?.trim();
     const conds = [];
-    if (q) conds.push(or(ilike(contacts.name, `%${q}%`), ilike(contacts.email, `%${q}%`), ilike(contacts.phone, `%${q}%`)));
+    if (q) conds.push(or(ilike(contacts.name, `%${q}%`), ilike(contacts.email, `%${q}%`), ilike(contacts.phone, `%${q}%`), ilike(contacts.cpf, `%${q}%`)));
     if (input?.companyId) conds.push(eq(contacts.companyId, input.companyId));
     return db
-      .select({ id: contacts.id, name: contacts.name, email: contacts.email, phone: contacts.phone, jobTitle: contacts.jobTitle, companyId: contacts.companyId, companyName: companies.name })
+      .select({
+        id: contacts.id, name: contacts.name, email: contacts.email, phone: contacts.phone, jobTitle: contacts.jobTitle, companyId: contacts.companyId, companyName: companies.name,
+        courses: sql<number>`(select count(*)::int from enrollments e where e.contact_id = ${contacts.id})`,
+        pfValue: sql<string>`(select coalesce(sum(d.value),0) from deals d join pipeline_stages s on s.id = d.stage_id where d.contact_id = ${contacts.id} and d.company_id is null and s.kind = 'ganho')`,
+      })
       .from(contacts)
       .leftJoin(companies, eq(companies.id, contacts.companyId))
       .where(conds.length ? and(...conds) : undefined)
       .orderBy(asc(contacts.name))
-      .limit(500);
+      .limit(2000);
+  }),
+  get: protectedProcedure.input(z.object({ id: z.number() })).query(async ({ input }) => {
+    const [person] = await db.select().from(contacts).where(eq(contacts.id, input.id));
+    if (!person) throw new TRPCError({ code: "NOT_FOUND" });
+    const [company] = person.companyId ? await db.select({ id: companies.id, name: companies.name }).from(companies).where(eq(companies.id, person.companyId)) : [null];
+    const [courses, purchases] = await Promise.all([
+      db
+        .select({ id: enrollments.id, status: enrollments.status, classId: classes.id, className: classes.name, productName: products.name, productColor: products.color, companyName: companies.name, createdAt: enrollments.createdAt })
+        .from(enrollments)
+        .innerJoin(classes, eq(classes.id, enrollments.classId))
+        .innerJoin(products, eq(products.id, classes.productId))
+        .leftJoin(companies, eq(companies.id, enrollments.companyId))
+        .where(eq(enrollments.contactId, input.id))
+        .orderBy(desc(enrollments.createdAt)),
+      db
+        .select({ id: deals.id, title: deals.title, value: deals.value, seats: deals.seats, closedAt: deals.closedAt, stageName: pipelineStages.name, stageKind: pipelineStages.kind, productColor: products.color })
+        .from(deals)
+        .innerJoin(pipelineStages, eq(pipelineStages.id, deals.stageId))
+        .leftJoin(products, eq(products.id, deals.productId))
+        .where(and(eq(deals.contactId, input.id), isNull(deals.companyId)))
+        .orderBy(desc(deals.closedAt)),
+    ]);
+    return { person, company, courses, purchases };
   }),
   create: protectedProcedure.input(contactInput).mutation(async ({ input }) => {
     const [row] = await db.insert(contacts).values(input).returning();
