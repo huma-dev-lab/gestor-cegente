@@ -2,6 +2,7 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { router, protectedProcedure } from "../trpc";
+import { productColor } from "../productColor";
 import { db } from "../db";
 import {
   attendance,
@@ -35,12 +36,14 @@ const classInput = z.object({
 });
 
 export const classesRouter = router({
-  list: protectedProcedure.input(z.object({ productId: z.number().optional() }).optional()).query(async ({ input }) => {
+  list: protectedProcedure.input(z.object({ productId: z.number().optional(), history: z.boolean().optional() }).optional()).query(async ({ input }) => {
+    // Padrão: turmas em curso e futuras. history = concluídas e de formações encerradas.
+    const hist = sql`(${classes.status} in ('concluida','cancelada') or not ${products.active})`;
     return db
       .select({
         id: classes.id, name: classes.name, city: classes.city, startDate: classes.startDate, endDate: classes.endDate,
         capacity: classes.capacity, status: classes.status, productId: classes.productId, productName: products.name,
-        productCode: products.code, productColor: products.color,
+        productCode: products.code, productColor: productColor(), productActive: products.active,
         enrolled: sql<number>`(select count(*)::int from enrollments e where e.class_id = ${classes.id} and e.status <> 'desistente')`,
         seatsSold: sql<number>`(select coalesce(sum(d.seats),0)::int from deals d join pipeline_stages s on s.id = d.stage_id where d.class_id = ${classes.id} and s.kind = 'ganho')`,
         sessionsTotal: sql<number>`(select count(*)::int from sessions s where s.class_id = ${classes.id} and s.status <> 'cancelado')`,
@@ -49,13 +52,13 @@ export const classesRouter = router({
       })
       .from(classes)
       .innerJoin(products, eq(products.id, classes.productId))
-      .where(input?.productId ? eq(classes.productId, input.productId) : undefined)
-      .orderBy(asc(classes.startDate));
+      .where(and(input?.productId ? eq(classes.productId, input.productId) : undefined, input?.history ? hist : sql`not ${hist}`))
+      .orderBy(...(input?.history ? [sql`${classes.startDate} desc nulls last`, sql`${classes.name} desc`] : [asc(classes.startDate)]));
   }),
 
   get: protectedProcedure.input(z.object({ id: z.number() })).query(async ({ input }) => {
     const [cls] = await db
-      .select({ c: classes, productName: products.name, productColor: products.color })
+      .select({ c: classes, productName: products.name, productColor: productColor() })
       .from(classes)
       .innerJoin(products, eq(products.id, classes.productId))
       .where(eq(classes.id, input.id));
@@ -213,7 +216,7 @@ const sessionInput = z.object({
 export const sessionsRouter = router({
   get: protectedProcedure.input(z.object({ id: z.number() })).query(async ({ input }) => {
     const [s] = await db
-      .select({ s: sessions, className: classes.name, classId: classes.id, productName: products.name, productColor: products.color })
+      .select({ s: sessions, className: classes.name, classId: classes.id, productName: products.name, productColor: productColor() })
       .from(sessions)
       .innerJoin(classes, eq(classes.id, sessions.classId))
       .innerJoin(products, eq(products.id, classes.productId))
@@ -312,7 +315,7 @@ export const sessionsRouter = router({
       db
         .select({
           id: checklistItems.id, text: checklistItems.text, area: checklistItems.area, dueDate: checklistItems.dueDate, ownerName: users.name,
-          sessionId: sessions.id, sessionTitle: sessions.title, sessionDate: sessions.date, classId: classes.id, className: classes.name, productColor: products.color,
+          sessionId: sessions.id, sessionTitle: sessions.title, sessionDate: sessions.date, classId: classes.id, className: classes.name, productColor: productColor(),
         })
         .from(checklistItems)
         .innerJoin(sessions, eq(sessions.id, checklistItems.sessionId))
@@ -323,7 +326,7 @@ export const sessionsRouter = router({
       db
         .select({
           id: checklistItems.id, text: checklistItems.text, area: checklistItems.area, dueDate: checklistItems.dueDate, ownerName: users.name,
-          sessionId: sql<number | null>`null`, sessionTitle: sql<string | null>`null`, sessionDate: sql<string | null>`null`, classId: classes.id, className: classes.name, productColor: products.color,
+          sessionId: sql<number | null>`null`, sessionTitle: sql<string | null>`null`, sessionDate: sql<string | null>`null`, classId: classes.id, className: classes.name, productColor: productColor(),
         })
         .from(checklistItems)
         .innerJoin(classes, eq(classes.id, checklistItems.classId))

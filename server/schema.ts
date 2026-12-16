@@ -323,3 +323,6 @@ export const materials = pgTable(
   },
   (t) => [index("materials_product_idx").on(t.productId), index("materials_class_idx").on(t.classId)],
 );
+
+/** Cor da formação nas listas: formação encerrada (inativa) aparece sempre em vermelho. */
+export const ENDED_COLOR = "#D8453B";

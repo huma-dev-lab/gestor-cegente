@@ -88,32 +88,45 @@ function Goals() {
 function Products() {
   const lookups = trpc.settings.lookups.useQuery();
   const utils = trpc.useUtils();
-  const save = trpc.settings.saveProduct.useMutation({ onSuccess: () => utils.settings.lookups.invalidate() });
+  const save = trpc.settings.saveProduct.useMutation({ onSuccess: () => { utils.settings.lookups.invalidate(); utils.classes.invalidate(); utils.companies.invalidate(); } });
   const [n, setN] = useState({ name: "", code: "", color: "#3B5BFF", defaultPrice: "" });
+  const all = lookups.data?.products ?? [];
+  const cols = "grid grid-cols-[48px_1fr_90px_150px_110px] gap-3 items-center";
+  type Prod = (typeof all)[number];
+  const row = (p: Prod) => (
+    <div key={p.id} className={cols}>
+      {p.active ? <input type="color" defaultValue={p.color} onBlur={(e) => save.mutate({ ...p, color: e.target.value })} className="h-10 w-12 rounded-lg border border-line cursor-pointer" /> : <span className="h-10 w-12 rounded-lg bg-bad" title="Encerrada: aparece em vermelho" />}
+      <Input defaultValue={p.name} onBlur={(e) => e.target.value !== p.name && save.mutate({ ...p, name: e.target.value })} />
+      <Input defaultValue={p.code} className={p.active ? "" : "!text-bad !font-semibold"} onBlur={(e) => e.target.value.trim() && e.target.value !== p.code && save.mutate({ ...p, code: e.target.value.trim().toUpperCase() })} />
+      <Input type="number" defaultValue={p.defaultPrice ?? ""} placeholder="—" disabled={!p.active} onBlur={(e) => save.mutate({ ...p, defaultPrice: e.target.value || null })} />
+      <Button size="sm" variant={p.active ? "outline" : "ghost"} onClick={() => save.mutate({ ...p, active: !p.active })}>{p.active ? "Encerrar" : "Reativar"}</Button>
+    </div>
+  );
   return (
-    <Card className="p-6 max-w-4xl">
-      <h3 className="text-lg mb-4">Formações e produtos</h3>
-      <div className="grid grid-cols-[48px_1fr_90px_150px_90px] gap-3 text-[12px] font-semibold text-gray-2 mb-2"><span>Cor</span><span>Nome</span><span>Sigla</span><span>Preço por vaga</span><span>Ativa</span></div>
-      <div className="space-y-2">
-        {lookups.data?.products.map((p) => (
-          <div key={p.id} className="grid grid-cols-[48px_1fr_90px_150px_90px] gap-3 items-center">
-            <input type="color" defaultValue={p.color} onBlur={(e) => save.mutate({ ...p, color: e.target.value })} className="h-10 w-12 rounded-lg border border-line cursor-pointer" />
-            <Input defaultValue={p.name} onBlur={(e) => e.target.value !== p.name && save.mutate({ ...p, name: e.target.value })} />
-            <Input defaultValue={p.code} onBlur={(e) => e.target.value !== p.code && save.mutate({ ...p, code: e.target.value })} />
-            <Input type="number" defaultValue={p.defaultPrice ?? ""} placeholder="—" onBlur={(e) => save.mutate({ ...p, defaultPrice: e.target.value || null })} />
-            <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-blue" checked={p.active} onChange={(e) => save.mutate({ ...p, active: e.target.checked })} />{p.active ? "sim" : "não"}</label>
+    <div className="space-y-4 max-w-4xl">
+      <Card className="p-6">
+        <h3 className="text-lg mb-1">Formações em atividade</h3>
+        <p className="text-[13px] text-gray-2 mb-4">Aparecem para venda, nas turmas e na biblioteca. "Encerrar" manda a formação para o histórico sem apagar compras nem alunos.</p>
+        <div className={cols + " text-[12px] font-semibold text-gray-2 mb-2"}><span>Cor</span><span>Nome</span><span>Sigla</span><span>Preço por vaga</span><span /></div>
+        <div className="space-y-2">
+          {all.filter((p) => p.active).map(row)}
+          <div className={cols + " pt-3 border-t border-line"}>
+            <input type="color" value={n.color} onChange={(e) => setN({ ...n, color: e.target.value })} className="h-10 w-12 rounded-lg border border-line" />
+            <Input placeholder="Nova formação" value={n.name} onChange={(e) => setN({ ...n, name: e.target.value })} />
+            <Input placeholder="Sigla" value={n.code} onChange={(e) => setN({ ...n, code: e.target.value.toUpperCase() })} />
+            <Input type="number" placeholder="Preço" value={n.defaultPrice} onChange={(e) => setN({ ...n, defaultPrice: e.target.value })} />
+            <Button size="sm" disabled={!n.name || !n.code} onClick={() => save.mutate({ ...n, defaultPrice: n.defaultPrice || null, sortOrder: all.length + 1 }, { onSuccess: () => setN({ name: "", code: "", color: "#3B5BFF", defaultPrice: "" }) })}>Adicionar</Button>
           </div>
-        ))}
-        <div className="grid grid-cols-[48px_1fr_90px_150px_90px] gap-3 items-center pt-3 border-t border-line">
-          <input type="color" value={n.color} onChange={(e) => setN({ ...n, color: e.target.value })} className="h-10 w-12 rounded-lg border border-line" />
-          <Input placeholder="Nova formação" value={n.name} onChange={(e) => setN({ ...n, name: e.target.value })} />
-          <Input placeholder="Sigla" value={n.code} onChange={(e) => setN({ ...n, code: e.target.value })} />
-          <Input type="number" placeholder="Preço" value={n.defaultPrice} onChange={(e) => setN({ ...n, defaultPrice: e.target.value })} />
-          <Button size="sm" disabled={!n.name || !n.code} onClick={() => save.mutate({ ...n, defaultPrice: n.defaultPrice || null, sortOrder: (lookups.data?.products.length ?? 0) + 1 }, { onSuccess: () => setN({ name: "", code: "", color: "#3B5BFF", defaultPrice: "" }) })}>Adicionar</Button>
         </div>
-      </div>
+      </Card>
+      <Card className="p-6">
+        <h3 className="text-lg mb-1">Formações encerradas <span className="text-bad">(histórico)</span></h3>
+        <p className="text-[13px] text-gray-2 mb-4">Programas que o Cegente não vende mais. Continuam no LTV das empresas e na ficha dos alunos, sempre com a sigla em vermelho.</p>
+        <div className="space-y-2">{all.filter((p) => !p.active).map(row)}</div>
+        {all.every((p) => p.active) && <Empty>Nenhuma formação encerrada.</Empty>}
+      </Card>
       <ErrorText error={save.error} />
-    </Card>
+    </div>
   );
 }
 

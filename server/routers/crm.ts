@@ -2,6 +2,7 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { and, asc, desc, eq, ilike, isNull, or, sql, type SQL } from "drizzle-orm";
 import { router, protectedProcedure } from "../trpc";
+import { productColor } from "../productColor";
 import { db } from "../db";
 import { activities, classes, companies, contacts, deals, enrollments, pipelineStages, products, users } from "../schema";
 import { crossSellSuggestions, recompraDueDate } from "../../shared/rules";
@@ -46,7 +47,7 @@ export const companiesRouter = router({
           wonValue: sql<string>`${won}`,
           purchases: sql<number>`(select count(*)::int from deals d join pipeline_stages s on s.id = d.stage_id where d.company_id = ${companies.id} and s.kind = 'ganho')`,
           lastPurchase: sql<string | null>`${last}`,
-          products: sql<string | null>`(select string_agg(distinct p.code, ' · ') from deals d join pipeline_stages s on s.id = d.stage_id join products p on p.id = d.product_id where d.company_id = ${companies.id} and s.kind = 'ganho')`,
+          products: sql<string | null>`(select string_agg(distinct p.code || case when p.active then '' else '!' end, ' ') from deals d join pipeline_stages s on s.id = d.stage_id join products p on p.id = d.product_id where d.company_id = ${companies.id} and s.kind = 'ganho')`,
           students: sql<number>`(select count(distinct e.contact_id)::int from enrollments e where e.company_id = ${companies.id})`,
         })
         .from(companies)
@@ -66,7 +67,7 @@ export const companiesRouter = router({
         .select({
           id: deals.id, title: deals.title, value: deals.value, seats: deals.seats, type: deals.type,
           stageName: pipelineStages.name, stageKind: pipelineStages.kind, productId: deals.productId,
-          productName: products.name, productColor: products.color, closedAt: deals.closedAt, createdAt: deals.createdAt,
+          productName: products.name, productColor: productColor(), closedAt: deals.closedAt, createdAt: deals.createdAt,
         })
         .from(deals)
         .innerJoin(pipelineStages, eq(pipelineStages.id, deals.stageId))
@@ -138,7 +139,7 @@ export const contactsRouter = router({
     const [company] = person.companyId ? await db.select({ id: companies.id, name: companies.name }).from(companies).where(eq(companies.id, person.companyId)) : [null];
     const [courses, purchases] = await Promise.all([
       db
-        .select({ id: enrollments.id, status: enrollments.status, classId: classes.id, className: classes.name, productName: products.name, productColor: products.color, companyName: companies.name, createdAt: enrollments.createdAt })
+        .select({ id: enrollments.id, status: enrollments.status, classId: classes.id, className: classes.name, productName: products.name, productColor: productColor(), companyName: companies.name, createdAt: enrollments.createdAt })
         .from(enrollments)
         .innerJoin(classes, eq(classes.id, enrollments.classId))
         .innerJoin(products, eq(products.id, classes.productId))
@@ -146,7 +147,7 @@ export const contactsRouter = router({
         .where(eq(enrollments.contactId, input.id))
         .orderBy(desc(enrollments.createdAt)),
       db
-        .select({ id: deals.id, title: deals.title, value: deals.value, seats: deals.seats, closedAt: deals.closedAt, stageName: pipelineStages.name, stageKind: pipelineStages.kind, productColor: products.color })
+        .select({ id: deals.id, title: deals.title, value: deals.value, seats: deals.seats, closedAt: deals.closedAt, stageName: pipelineStages.name, stageKind: pipelineStages.kind, productColor: productColor() })
         .from(deals)
         .innerJoin(pipelineStages, eq(pipelineStages.id, deals.stageId))
         .leftJoin(products, eq(products.id, deals.productId))
@@ -269,7 +270,7 @@ export const dealsRouter = router({
             id: deals.id, title: deals.title, value: deals.value, seats: deals.seats, type: deals.type, stageId: deals.stageId,
             expectedClose: deals.expectedClose, stageChangedAt: deals.stageChangedAt, closedAt: deals.closedAt,
             companyId: deals.companyId, companyName: companies.name, contactName: contacts.name,
-            productId: deals.productId, productCode: products.code, productColor: products.color,
+            productId: deals.productId, productCode: products.code, productColor: productColor(), productActive: products.active,
             ownerName: users.name,
             nextActionText: sql<string | null>`(select a.text from activities a where a.deal_id = ${deals.id} and a.done_at is null and a.due_at is not null order by a.due_at asc limit 1)`,
             nextActionDue: sql<string | null>`(select a.due_at from activities a where a.deal_id = ${deals.id} and a.done_at is null and a.due_at is not null order by a.due_at asc limit 1)`,

@@ -41,7 +41,7 @@ export default function CompaniesPage() {
                 <td className="px-5 py-3"><Link to={`/empresas/${c.id}`} className="font-medium hover:text-blue">{c.name}</Link></td>
                 <td className="px-3 whitespace-nowrap">{Number(c.wonValue) > 0 ? <Pill color="#1F9D6B">{brl(c.wonValue)}</Pill> : <span className="text-gray-1">—</span>}</td>
                 <td className="px-3">{c.purchases || "—"}</td>
-                <td className="px-3 text-gray-2 text-[13px]">{c.products}</td>
+                <td className="px-3"><div className="flex flex-wrap gap-1">{c.products?.split(" ").map((code) => code.endsWith("!") ? <span key={code} title="Formação encerrada" className="rounded-md px-1.5 text-[11px] font-semibold bg-bad/10 text-bad">{code.slice(0, -1)}</span> : <span key={code} className="rounded-md px-1.5 text-[11px] font-semibold bg-paper text-gray-2">{code}</span>)}</div></td>
                 <td className="px-3 text-gray-2 whitespace-nowrap">{c.lastPurchase ? dateBR(c.lastPurchase, { month: "short", year: "numeric" }) : ""}</td>
                 <td className="px-3">{c.students || "—"}</td>
                 <td className="px-3">{c.openDeals || "—"}</td>
