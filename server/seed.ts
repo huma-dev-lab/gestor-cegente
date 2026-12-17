@@ -15,7 +15,7 @@ import { hashPassword } from "./auth";
 import { CHECKLIST_TEMPLATES, EVENT_PRODUCTS } from "../shared/checklistTemplates";
 import { applyClassTemplate, applySessionTemplate } from "./checklist";
 import { LIBRARY } from "./libraryData";
-import { IMPORT_SOURCE, maybeImport } from "./importBase";
+import { IMPORT_SOURCE, maybeImport, maybeImportInCompany } from "./importBase";
 
 const PRODUCTS = [
   { code: "GP", name: "Gestão na Prática", color: "#1E8C87", defaultPrice: "4900", sortOrder: 1 },
@@ -241,6 +241,7 @@ if (process.env.IMPORT_KEY && process.env.WIPE_BEFORE_IMPORT === "1") {
 
 await base();
 await maybeImport();
+await maybeImportInCompany();
 if (!process.env.IMPORT_KEY && (process.argv.includes("--demo") || process.env.SEED_DEMO === "1" || process.env.RESET_DEMO === "1")) await demo();
 await pg.end();
 console.log("Seed concluído.");

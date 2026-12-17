@@ -142,3 +142,59 @@ export async function maybeImport() {
   const r = await importBase(decryptBase(file, key));
   console.log(`Base importada: ${r.companies} empresas, ${r.people} pessoas, ${r.deals} compras, ${r.classes} turmas, ${r.enrollments} matrículas.`);
 }
+
+/* ---------- In Company (planilhas "In Company" e "Resultado In Company") ---------- */
+type IncRow = { year: number; match: string; type: string | null; value: number; cnpj?: string | null; name: string };
+export const IMPORT_INC_SOURCE = "Planilha In Company";
+
+export async function importInCompany(rows: IncRow[]) {
+  const { companyKey } = await import("../shared/signup");
+  return db.transaction(async (tx) => {
+    const [inc] = await tx.select().from(products).where(eq(products.code, "INC"));
+    const [won] = await tx.select().from(pipelineStages).where(and(eq(pipelineStages.pipeline, "incompany"), eq(pipelineStages.kind, "ganho")));
+    const all = await tx.select({ id: companies.id, name: companies.name, cnpj: companies.cnpj }).from(companies);
+    const ltv = new Map((await tx.execute<{ id: number; v: string }>(sql`select company_id as id, sum(value) as v from deals where company_id is not null group by 1`)).map((r) => [Number(r.id), Number(r.v)]));
+    const digits = (s?: string | null) => (s ?? "").replace(/\D/g, "");
+    const cache = new Map<string, number>();
+    let created = 0;
+    const findCompany = async (r: IncRow) => {
+      if (cache.has(r.match)) return cache.get(r.match)!;
+      const tok = ` ${r.match} `;
+      const hits = all.filter((c) => (r.cnpj && digits(c.cnpj) === r.cnpj) || ` ${companyKey(c.name)} `.includes(tok));
+      hits.sort((a, b) => (ltv.get(b.id) ?? 0) - (ltv.get(a.id) ?? 0));
+      let id = hits[0]?.id;
+      if (!id) {
+        id = (await tx.insert(companies).values({ name: r.name, notes: "Criada pela importação do In Company." }).returning({ id: companies.id }))[0].id;
+        all.push({ id, name: r.name, cnpj: null });
+        created++;
+      }
+      if (r.cnpj) {
+        const cnpj = r.cnpj.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
+        await tx.update(companies).set({ cnpj }).where(and(eq(companies.id, id), sql`coalesce(${companies.cnpj}, '') = ''`));
+      }
+      cache.set(r.match, id);
+      return id;
+    };
+    for (const r of rows) {
+      const companyId = await findCompany(r);
+      const closed = new Date(`${r.year}-01-01T12:00:00-03:00`);
+      const [c] = await tx.select({ name: companies.name }).from(companies).where(eq(companies.id, companyId));
+      await tx.insert(deals).values({
+        title: `In Company ${r.year}${r.type ? ` · ${r.type}` : ""} · ${c.name.slice(0, 80)}`,
+        pipeline: "incompany", stageId: won.id, type: "novo", companyId, productId: inc.id, value: r.value.toFixed(2), seats: 1,
+        source: IMPORT_INC_SOURCE, notes: `${r.type ? `Tipo: ${r.type}\n` : ""}Ano: ${r.year} (sem data exata na planilha)`, closedAt: closed, stageChangedAt: closed, createdAt: closed,
+      });
+    }
+    return { deals: rows.length, created, matched: cache.size - created };
+  });
+}
+
+export async function maybeImportInCompany() {
+  const key = process.env.IMPORT_KEY;
+  const file = resolve(process.cwd(), "server/data/incompany.enc");
+  if (!key || !existsSync(file)) return;
+  const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(deals).where(eq(deals.source, IMPORT_INC_SOURCE));
+  if (n > 0) return console.log("In Company já importado.");
+  const r = await importInCompany(decryptBase(file, key) as unknown as IncRow[]);
+  console.log(`In Company importado: ${r.deals} contratos, ${r.matched} empresas já existentes, ${r.created} novas.`);
+}
