@@ -302,6 +302,22 @@ export const goals = pgTable(
   (t) => [uniqueIndex("goals_product_month_uq").on(t.productId, t.month)],
 );
 
+/** Meta anual de vagas por formação (ex.: 2027 GP = 30, super meta 40). */
+export const annualGoals = pgTable(
+  "annual_goals",
+  {
+    id: serial("id").primaryKey(),
+    productId: integer("product_id")
+      .notNull()
+      .references(() => products.id, { onDelete: "cascade" }),
+    year: integer("year").notNull(),
+    seats: integer("seats").notNull().default(0),
+    /** Super meta (vazio = sem super meta). */
+    superSeats: integer("super_seats"),
+  },
+  (t) => [uniqueIndex("annual_goals_product_year_uq").on(t.productId, t.year)],
+);
+
 /* ---------- Materiais (biblioteca da formação e galeria da turma) ---------- */
 
 export const materialKindEnum = pgEnum("material_kind", ["cracha", "certificado", "fichario", "apostila", "apresentacao", "carta", "foto", "outro"]);

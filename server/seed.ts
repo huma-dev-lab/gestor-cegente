@@ -9,7 +9,7 @@ import "./env";
 import { desc, eq, sql } from "drizzle-orm";
 import { db, sql as pg } from "./db";
 import {
-  activities, checklistTemplateItems, materials, classes, companies, contacts, deals, enrollments, goals, pipelineStages, products, sessions, users,
+  activities, annualGoals, checklistTemplateItems, materials, classes, companies, contacts, deals, enrollments, goals, pipelineStages, products, sessions, users,
 } from "./schema";
 import { hashPassword } from "./auth";
 import { CHECKLIST_TEMPLATES, EVENT_PRODUCTS } from "../shared/checklistTemplates";
@@ -102,7 +102,20 @@ async function base() {
       console.log(`Admin criado: ${email}`);
     }
   }
+
+  // Metas 2027 (vagas) definidas pela Tau em 17/12/2026. Só entra o que ainda não existe.
+  const allP = await db.select({ id: products.id, code: products.code }).from(products);
+  const have = await db.select({ productId: annualGoals.productId, year: annualGoals.year }).from(annualGoals);
+  const rows = Object.entries(GOALS_2027)
+    .map(([code, g]) => ({ p: allP.find((x) => x.code === code), g }))
+    .filter(({ p }) => p && !have.some((h) => h.productId === p.id && h.year === 2027))
+    .map(({ p, g }) => ({ productId: p!.id, year: 2027, seats: g[0], superSeats: g[1] ?? null }));
+  if (rows.length) await db.insert(annualGoals).values(rows);
 }
+
+const GOALS_2027: Record<string, [number, number?]> = {
+  FRH: [40], CON: [30], GP: [30, 40], OIA: [30], FLE: [30, 40], FL: [30, 40], VN: [30, 40],
+};
 
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 const daysFromNow = (n: number) => new Date(Date.now() + n * 86_400_000);

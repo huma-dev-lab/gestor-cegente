@@ -29,7 +29,12 @@ export default function SettingsPage() {
           ]}
         />
       </div>
-      {aba === "metas" && <Goals />}
+      {aba === "metas" && (
+        <div className="space-y-4">
+          <AnnualGoalsForm />
+          <Goals />
+        </div>
+      )}
       {aba === "formacoes" && <Products />}
       {aba === "etapas" && <Stages />}
       {aba === "checklist" && <Template />}
@@ -52,6 +57,42 @@ function monthOptions() {
   return out;
 }
 
+function AnnualGoalsForm() {
+  const thisYear = new Date().getFullYear();
+  const years = [thisYear, thisYear + 1, thisYear + 2].filter((y) => y >= 2026);
+  const [year, setYear] = useState(Math.max(thisYear, 2027));
+  const lookups = trpc.settings.lookups.useQuery();
+  const goals = trpc.settings.annualGoals.useQuery({ year });
+  const utils = trpc.useUtils();
+  const save = trpc.settings.saveAnnualGoal.useMutation({ onSuccess: () => { utils.settings.annualGoals.invalidate(); utils.dashboard.invalidate(); } });
+  const prods = (lookups.data?.products ?? []).filter((p) => p.active && p.code !== "INC");
+  const total = (goals.data ?? []).reduce((a, g) => a + g.seats, 0);
+  return (
+    <Card className="p-6 max-w-3xl">
+      <div className="flex items-center justify-between mb-1">
+        <h3 className="text-lg">Metas do ano (vagas)</h3>
+        <Select value={year} onChange={(e) => setYear(Number(e.target.value))} className="!w-32">{years.map((y) => <option key={y} value={y}>{y}</option>)}</Select>
+      </div>
+      <p className="text-[13px] text-gray-2 mb-4">Quantas vagas cada formação precisa vender no ano. A super meta é opcional. Aparece no painel.</p>
+      <div className="grid grid-cols-[1fr_130px_130px] gap-3 text-[12px] font-semibold text-gray-2 mb-2 px-1"><span>Formação</span><span>Meta</span><span>Super meta</span></div>
+      <div className="space-y-2">
+        {prods.map((p) => {
+          const g = goals.data?.find((x) => x.productId === p.id);
+          return (
+            <div key={`${year}-${p.id}-${g?.id ?? 0}`} className="grid grid-cols-[1fr_130px_130px] gap-3 items-center">
+              <span className="flex items-center gap-2 text-sm font-medium"><Dot color={p.color} />{p.name}</span>
+              <Input type="number" min={0} defaultValue={g?.seats ?? ""} placeholder="—" onBlur={(e) => { const v = Number(e.target.value) || 0; if (v !== (g?.seats ?? 0)) save.mutate({ productId: p.id, year, seats: v, superSeats: g?.superSeats ?? null }); }} />
+              <Input type="number" min={0} defaultValue={g?.superSeats ?? ""} placeholder="—" onBlur={(e) => { const v = e.target.value ? Number(e.target.value) : null; if (v !== (g?.superSeats ?? null)) save.mutate({ productId: p.id, year, seats: g?.seats ?? 0, superSeats: v }); }} />
+            </div>
+          );
+        })}
+      </div>
+      <p className="text-[12px] text-gray-2 mt-4">Total {year}: <b className="text-ink">{total} vagas</b>. Conta as vagas dos negócios ganhos com turma em {year} (sem turma, vale a data de fechamento). Salva ao sair do campo.</p>
+      <ErrorText error={save.error} />
+    </Card>
+  );
+}
+
 function Goals() {
   const months = monthOptions();
   const [month, setMonth] = useState(months[1].value);
@@ -63,7 +104,7 @@ function Goals() {
   return (
     <Card className="p-6 max-w-3xl">
       <div className="flex items-center justify-between mb-5">
-        <h3 className="text-lg">Metas de venda</h3>
+        <h3 className="text-lg">Metas de venda do mês (R$)</h3>
         <Select value={month} onChange={(e) => setMonth(e.target.value)} className="!w-56">{months.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}</Select>
       </div>
       <div className="grid grid-cols-[1fr_160px_110px] gap-3 text-[12px] font-semibold text-gray-2 mb-2 px-1"><span>Formação</span><span>Valor (R$)</span><span>Vagas</span></div>

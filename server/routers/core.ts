@@ -3,7 +3,7 @@ import { TRPCError } from "@trpc/server";
 import { and, asc, eq, gte, isNull, lt, sql } from "drizzle-orm";
 import { router, publicProcedure, protectedProcedure, adminProcedure } from "../trpc";
 import { db } from "../db";
-import { checklistTemplateItems, deals, goals, pipelineStages, products, users } from "../schema";
+import { annualGoals, checklistTemplateItems, classes, deals, goals, pipelineStages, products, users } from "../schema";
 import { checkPassword, clearSession, hashPassword, setSession } from "../auth";
 import { funnelSummary, goalProgress, isStale } from "../../shared/rules";
 
@@ -111,6 +111,21 @@ export const settingsRouter = router({
 
   goals: protectedProcedure.input(z.object({ month: z.string().regex(/^\d{4}-\d{2}-01$/) })).query(({ input }) => db.select().from(goals).where(eq(goals.month, input.month))),
 
+  annualGoals: protectedProcedure.input(z.object({ year: z.number().int() })).query(({ input }) => db.select().from(annualGoals).where(eq(annualGoals.year, input.year))),
+
+  saveAnnualGoal: adminProcedure
+    .input(z.object({ productId: z.number(), year: z.number().int().min(2020).max(2100), seats: z.number().int().min(0), superSeats: z.number().int().min(0).nullable() }))
+    .mutation(async ({ input }) => {
+      const { productId, year, seats, superSeats } = input;
+      return (
+        await db
+          .insert(annualGoals)
+          .values({ productId, year, seats, superSeats })
+          .onConflictDoUpdate({ target: [annualGoals.productId, annualGoals.year], set: { seats, superSeats } })
+          .returning()
+      )[0];
+    }),
+
   saveGoal: adminProcedure
     .input(z.object({ productId: z.number().nullable(), month: z.string().regex(/^\d{4}-\d{2}-01$/), value: z.union([z.number(), z.string()]), seats: z.number().int().min(0) }))
     .mutation(async ({ input }) => {
@@ -131,6 +146,41 @@ function monthStart(d = new Date()) {
 }
 
 export const dashboardRouter = router({
+  /**
+   * Metas anuais de vagas. Conta as vagas dos negócios ganhos cuja turma começa no ano;
+   * negócio sem turma conta pela data de fechamento.
+   */
+  annual: protectedProcedure.input(z.object({ year: z.number().int() })).query(async ({ input }) => {
+    const { year } = input;
+    const [gs, prods, rows] = await Promise.all([
+      db.select().from(annualGoals).where(eq(annualGoals.year, year)),
+      db.select().from(products).orderBy(asc(products.sortOrder)),
+      db
+        .select({ productId: deals.productId, seats: deals.seats, closedAt: deals.closedAt, kind: pipelineStages.kind, classStart: classes.startDate, classProduct: classes.productId })
+        .from(deals)
+        .innerJoin(pipelineStages, eq(pipelineStages.id, deals.stageId))
+        .leftJoin(classes, eq(classes.id, deals.classId)),
+    ]);
+    const yearOf = (r: (typeof rows)[number]) => (r.classStart ? Number(r.classStart.slice(0, 4)) : r.closedAt ? r.closedAt.getUTCFullYear() : null);
+    const items = gs
+      .map((g) => {
+        const p = prods.find((x) => x.id === g.productId)!;
+        const mine = rows.filter((r) => (r.productId ?? r.classProduct) === g.productId);
+        const sold = mine.filter((r) => r.kind === "ganho" && yearOf(r) === year).reduce((a, r) => a + r.seats, 0);
+        const inPipeline = mine.filter((r) => r.kind === "aberto" && (!r.classStart || Number(r.classStart.slice(0, 4)) === year)).reduce((a, r) => a + r.seats, 0);
+        return { productId: g.productId, code: p.code, name: p.name, color: p.color, sortOrder: p.sortOrder, goal: g.seats, superGoal: g.superSeats, sold, inPipeline };
+      })
+      .filter((i) => i.goal > 0)
+      .sort((a, b) => a.sortOrder - b.sortOrder);
+    const total = {
+      goal: items.reduce((a, i) => a + i.goal, 0),
+      superGoal: items.reduce((a, i) => a + (i.superGoal ?? i.goal), 0),
+      sold: items.reduce((a, i) => a + i.sold, 0),
+      inPipeline: items.reduce((a, i) => a + i.inPipeline, 0),
+    };
+    return { year, items, total };
+  }),
+
   summary: protectedProcedure.input(z.object({ productId: z.number().nullable().optional(), pipeline: z.enum(["novos", "carteira", "incompany"]).nullable().optional() }).optional()).query(async ({ input }) => {
     const now = new Date();
     const start = monthStart(now);

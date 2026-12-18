@@ -43,6 +43,13 @@
       "when": 1797442047495,
       "tag": "0005_ficha_inscricao",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797596757716,
+      "tag": "0006_metas_anuais",
+      "breakpoints": true
     }
   ]
 }

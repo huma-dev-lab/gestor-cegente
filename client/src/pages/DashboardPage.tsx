@@ -15,6 +15,7 @@ export default function DashboardPage() {
   const checklist = trpc.sessions.pending.useQuery({ untilDays: 7 });
   const classes = trpc.classes.list.useQuery();
   const me = trpc.auth.me.useQuery();
+  const annual = trpc.dashboard.annual.useQuery({ year: GOAL_YEAR });
 
   const s = sum.data;
   const monthName = s ? new Date(s.month + "T12:00:00").toLocaleDateString("pt-BR", { month: "long" }) : "";
@@ -57,6 +58,8 @@ export default function DashboardPage() {
             <Stat label="Previsão ponderada" value={brl(s.funnel.weighted)} sub="valor × chance da etapa" />
             <Stat label="Conversão" value={`${s.funnel.conversion}%`} sub={`${s.funnel.wonCount} ganhos · ${s.funnel.lostCount} perdidos`} />
           </div>
+
+          {annual.data && annual.data.items.length > 0 && <AnnualGoals data={annual.data} productId={productId} />}
 
           <div className="grid lg:grid-cols-3 gap-4 mb-4">
             <Card className="p-6 lg:col-span-2">
@@ -169,5 +172,68 @@ export default function DashboardPage() {
         </>
       )}
     </>
+  );
+}
+
+const GOAL_YEAR = Math.max(new Date().getFullYear(), 2027);
+
+type Annual = { year: number; items: { productId: number; code: string; name: string; color: string; goal: number; superGoal: number | null; sold: number; inPipeline: number }[]; total: { goal: number; superGoal: number; sold: number; inPipeline: number } };
+
+function GoalBar({ sold, goal, superGoal, color }: { sold: number; goal: number; superGoal: number | null; color: string }) {
+  const scale = Math.max(superGoal ?? goal, sold, 1);
+  return (
+    <div className="relative h-2.5 rounded-full bg-paper">
+      <div className="absolute inset-y-0 left-0 rounded-full transition-all" style={{ width: `${Math.min(100, (sold / scale) * 100)}%`, background: color }} />
+      {superGoal && superGoal > goal && <div className="absolute -top-1 -bottom-1 w-[2px] bg-ink/70 rounded" style={{ left: `${(goal / scale) * 100}%` }} title={`Meta: ${goal} vagas`} />}
+    </div>
+  );
+}
+
+function goalStatus(sold: number, goal: number, superGoal: number | null) {
+  if (superGoal && sold >= superGoal) return <Pill color="#3B5BFF">super meta batida</Pill>;
+  if (sold >= goal) return <Pill color="#1E8C6B">meta batida</Pill>;
+  return null;
+}
+
+function AnnualGoals({ data, productId }: { data: Annual; productId: number | null }) {
+  const items = data.items.filter((i) => !productId || i.productId === productId);
+  const t = data.total;
+  const pct = t.goal ? Math.round((t.sold / t.goal) * 100) : 0;
+  return (
+    <Card className="p-6 mb-4">
+      <div className="flex flex-wrap items-end justify-between gap-3 mb-5">
+        <div>
+          <h3 className="text-lg">Metas {data.year} · vagas por formação</h3>
+          <p className="text-[13px] text-gray-2">Vagas vendidas em turmas de {data.year}. O traço marca a meta; o fim da barra, a super meta.</p>
+        </div>
+        <div className="flex items-center gap-5">
+          <div className="text-right">
+            <div className="display text-[26px] leading-none">{t.sold}<span className="text-gray-1 text-base font-normal"> / {t.goal}</span></div>
+            <div className="text-[12px] text-gray-2 mt-1">{pct}% da meta total · super meta {t.superGoal}</div>
+          </div>
+          <Link to="/configuracoes?aba=metas" className="text-[13px] text-blue">Editar metas</Link>
+        </div>
+      </div>
+      <div className="grid md:grid-cols-2 gap-x-10 gap-y-5">
+        {items.map((i) => {
+          const missing = Math.max(0, i.goal - i.sold);
+          return (
+            <div key={i.productId}>
+              <div className="flex items-baseline justify-between gap-2 text-sm mb-2">
+                <span className="flex items-center gap-2 font-display font-medium min-w-0"><Dot color={i.color} /><span className="truncate">{i.name}</span></span>
+                <span className="text-gray-2 whitespace-nowrap">
+                  <b className="text-ink font-semibold">{i.sold}</b> de {i.goal} vagas{i.superGoal ? <> · super {i.superGoal}</> : null}
+                </span>
+              </div>
+              <GoalBar sold={i.sold} goal={i.goal} superGoal={i.superGoal} color={i.color} />
+              <div className="flex items-center justify-between text-[12px] text-gray-2 mt-1.5">
+                <span>{missing ? `faltam ${missing} para a meta` : i.superGoal && i.sold < i.superGoal ? `faltam ${i.superGoal - i.sold} para a super meta` : ""}{i.inPipeline > 0 && <span className="text-gray-1"> · {i.inPipeline} em negociação</span>}</span>
+                {goalStatus(i.sold, i.goal, i.superGoal)}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </Card>
   );
 }
